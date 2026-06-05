@@ -5871,6 +5871,62 @@ fn check_first_use_by_surface_guide() -> Result<()> {
     )?;
     ensure_file_lacks_phi_sentinels(&server_config_report)?;
 
+    let installed_server_root = guide_root.join("installed-server");
+    if installed_server_root.exists() {
+        fs::remove_dir_all(&installed_server_root)?;
+    }
+    run_command(
+        "cargo",
+        &[
+            "install",
+            "--path",
+            "crates/hl7v2-server",
+            "--locked",
+            "--bin",
+            "hl7v2-server",
+            "--force",
+            "--root",
+            path_to_arg(&installed_server_root)?.as_str(),
+        ],
+    )?;
+    let installed_server = if cfg!(windows) {
+        installed_server_root.join("bin").join("hl7v2-server.exe")
+    } else {
+        installed_server_root.join("bin").join("hl7v2-server")
+    };
+    let installed_server_config =
+        run_command_capture_with_env(&installed_server, &["--print-config"], &[], None)?;
+    let installed_server_config_report = reports.join("server-installed-print-config.json");
+    fs::write(&installed_server_config_report, &installed_server_config)?;
+    let installed_server_config_json: serde_json::Value =
+        serde_json::from_str(&installed_server_config)?;
+    let installed_server_config_label = path_to_arg(&installed_server_config_report)?;
+    ensure_json_path_string(
+        &installed_server_config_json,
+        &["bind_address"],
+        "0.0.0.0:8080",
+        &installed_server_config_label,
+    )?;
+    ensure_json_path_bool(
+        &installed_server_config_json,
+        &["api_key_configured"],
+        false,
+        &installed_server_config_label,
+    )?;
+    ensure_json_path_bool(
+        &installed_server_config_json,
+        &["bundle_output_root_configured"],
+        false,
+        &installed_server_config_label,
+    )?;
+    ensure_json_path_bool(
+        &installed_server_config_json,
+        &["quarantine", "enabled"],
+        false,
+        &installed_server_config_label,
+    )?;
+    ensure_file_lacks_phi_sentinels(&installed_server_config_report)?;
+
     let proof = reports.join("first-use-by-surface.json");
     let proof_json = serde_json::json!({
         "guide": "docs/guides/first-use-by-surface.md",
@@ -5887,7 +5943,8 @@ fn check_first_use_by_surface_guide() -> Result<()> {
             "cli_support_bundle",
             "cli_replay",
             "cli_corpus_summary",
-            "server_print_config"
+            "server_print_config",
+            "server_installed_print_config"
         ],
         "delegated_routes": [
             {
