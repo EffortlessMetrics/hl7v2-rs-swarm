@@ -813,6 +813,63 @@ PID|1||111^^^HOSP^MR|||||||||||||||||||||||\r",
     }
 
     #[test]
+    fn test_constraint_in_checks_unqualified_path_scalar_only() {
+        let y = r#"
+message_structure: "adt_constraint_in_scalar"
+version: "2.5.1"
+segments:
+  - id: "PID"
+constraints:
+  - path: "PID.3"
+    in:
+      - "HOSP"
+"#;
+        let msg = parse(
+            b"MSH|^~\\&|ADT|FAC|EHR|FAC|20250101000000||ADT^A01|MSG1|P|2.5.1\r\
+PID|1||MRN^^^HOSP^MR|||||||||||||||||||||||\r",
+        )
+        .unwrap();
+        let p: Profile = load_profile(y).unwrap();
+        let probs = validate(&msg, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "constraint should validate unqualified PID-3 as first component only: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "VALUE_NOT_IN_CONSTRAINT");
+        assert_eq!(probs[0].path.as_deref(), Some("PID.3"));
+    }
+
+    #[test]
+    fn test_constraint_pattern_checks_unqualified_path_scalar_only() {
+        let y = r#"
+message_structure: "adt_constraint_pattern_scalar"
+version: "2.5.1"
+segments:
+  - id: "PID"
+constraints:
+  - path: "PID.3"
+    pattern: "^HOSP$"
+"#;
+        let msg = parse(
+            b"MSH|^~\\&|ADT|FAC|EHR|FAC|20250101000000||ADT^A01|MSG1|P|2.5.1\r\
+PID|1||MRN^^^HOSP^MR|||||||||||||||||||||||\r",
+        )
+        .unwrap();
+        let p: Profile = load_profile(y).unwrap();
+        let probs = validate(&msg, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "pattern should validate unqualified PID-3 as first component only: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "PATTERN_MISMATCH");
+        assert_eq!(probs[0].path.as_deref(), Some("PID.3"));
+    }
+
+    #[test]
     fn test_condition_eq_checks_later_repetitions_for_field_one() {
         let y = r#"
 message_structure: "oru_field_one_condition"
