@@ -10,11 +10,11 @@ From a source checkout, the full recipe is executable:
 cargo +1.95.0 run -p xtask -- check-first-10-minutes-guide
 ```
 
-The examples use the v1.5.0 installed CLI binary name `hl7v2-cli`. Install it
-with:
+The examples use the installed CLI binary name `hl7v2-cli`. Install the
+current 2.0.0 release with:
 
 ```bash
-cargo install hl7v2-cli --version 1.5.0
+cargo install hl7v2-cli --version 2.0.0
 ```
 
 From a source checkout, use `cargo run -q -p hl7v2-cli --` before each command
@@ -62,8 +62,12 @@ Expected output includes local diagnostics:
 
 ```json
 {
-  "version": "1.5.0",
+  "version": "2.0.0",
   "checks": [
+    {
+      "name": "cli-version",
+      "status": "ok"
+    },
     {
       "name": "sample-parse",
       "status": "ok"
@@ -71,10 +75,25 @@ Expected output includes local diagnostics:
     {
       "name": "mllp-roundtrip",
       "status": "ok"
+    },
+    {
+      "name": "profile",
+      "status": "warn"
+    },
+    {
+      "name": "server",
+      "status": "warn"
+    },
+    {
+      "name": "python-binding",
+      "status": "warn"
     }
   ]
 }
 ```
+
+The `warn` checks are environmental (no profile flag, no reachable server,
+no Python module) and do not block the Rust CLI path.
 
 If this fails, fix the local install before testing real feeds. If Python is not
 installed, the Python binding check can warn without blocking the Rust CLI.
@@ -143,6 +162,11 @@ Expected fields include:
 If lint fails, treat that as a profile input error. Fix the profile before
 trusting validation, corpus fingerprints, or evidence bundles built from it.
 
+Output flags differ by command: validation, profile lint, and profile test
+take `--report json`, while profile explain, corpus, replay, and doctor take
+`--format json`. The examples in each section use the correct flag; copying a
+flag from one command to another fails with `unexpected argument`.
+
 ## 4. Validate One Message
 
 ```bash
@@ -171,10 +195,24 @@ Expected behavior:
 - exit code `1`
 - JSON still goes to stdout
 - stderr contains the top-level failure
-- the report includes `code: "value_not_in_set"` and `path: "PID.8"`
+- the report includes `code: "value_not_in_set"` at `path: "PID.8"`, plus a
+  second `code: "too_few_components"` at `path: "PID.5"` (the invalid
+  fixture is also short on name components)
 
 This is the automation contract: pipelines can keep the evidence report while
 still failing the job.
+
+## 4b. Generate an ACK
+
+```bash
+hl7v2-cli ack target/hl7v2-first-10-minutes/sample.hl7 --mode original --code AA
+```
+
+Both flags are required: `--mode original|enhanced` selects the ACK
+construction path and `--code AA|AE|AR|CA|CE|CR` selects the acknowledgment
+code. The ACK goes to stdout; correlate it with the original message via
+`MSA-2`, which echoes the original `MSH-10` control ID (the ACK carries a
+fresh `MSH-10` and `MSH-9` of the form `ACK^<trigger>^ACK`).
 
 ## 5. Test the Profile Fixtures
 
@@ -236,12 +274,19 @@ Expected fields:
   "parse_error_count": 0,
   "validation_issue_code_counts": [
     {
+      "value": "too_few_components",
+      "count": 1
+    },
+    {
       "value": "value_not_in_set",
       "count": 1
     }
   ]
 }
 ```
+
+Both codes come from the invalid fixture: a short `PID.5` (`too_few_components`)
+and a bad `PID.8` (`value_not_in_set`).
 
 If `parse_error_count` is not zero for files you expected to parse, inspect
 line endings first. HL7 segment separators are carriage returns (`\r`);
@@ -274,6 +319,10 @@ Expected fields:
     }
   ],
   "validation_issue_code_counts": [
+    {
+      "value": "too_few_components",
+      "delta": 1
+    },
     {
       "value": "value_not_in_set",
       "delta": 1
@@ -321,8 +370,14 @@ hl7v2-cli support-bundle test_data/valid_message.hl7 \
   --out target/hl7v2-first-10-minutes/issue-bundle
 ```
 
-`support-bundle` is the operator-focused spelling for the bundle workflow.
-`bundle` remains available as the compatibility command.
+`bundle` is the canonical bundle command. `support-bundle` remains available
+as the operator-focused alias.
+
+The bundle validates the **post-redaction** message, not the original input:
+this policy drops `PID.5` (patient name), which then violates the generic
+profile's `PID.5` component minimum, so the example report below shows
+`validation_valid: false`. That is the expected evidence for this
+redact-then-validate ordering, not a failure of the bundle step.
 
 Expected output:
 
@@ -331,7 +386,8 @@ Expected output:
   "bundle_version": "1",
   "output_dir": ".",
   "message_type": "ADT^A01",
-  "validation_valid": true,
+  "validation_valid": false,
+  "validation_issue_count": 1,
   "redaction_phi_removed": true,
   "artifacts": [
     "message.redacted.hl7",
@@ -377,6 +433,9 @@ Expected output:
   ]
 }
 ```
+
+(The full replay report contains further passing checks; the three above are
+the ones this guide asks you to confirm.)
 
 If replay exits `1`, do not share the bundle as proof. The replay report tells
 you whether the failure is a missing artifact, hash mismatch, parse/profile

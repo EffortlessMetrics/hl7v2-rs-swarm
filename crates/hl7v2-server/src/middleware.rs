@@ -54,12 +54,9 @@ pub async fn auth_middleware(
 
     // ADR-013 requires fail-closed behavior if the authentication layer is
     // active without a configured key.
-    let expected_key = match &state.api_key {
-        Some(key) => key,
-        None => {
-            tracing::error!("Authentication middleware active without configured API key");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR);
-        }
+    let Some(expected_key) = &state.api_key else {
+        tracing::error!("Authentication middleware active without configured API key");
+        return Err(StatusCode::INTERNAL_SERVER_ERROR);
     };
 
     // Get provided API key from request
@@ -140,6 +137,7 @@ mod tests {
     async fn auth_middleware_fails_closed_without_configured_api_key() {
         let metrics_handle = init_metrics_recorder();
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: None,

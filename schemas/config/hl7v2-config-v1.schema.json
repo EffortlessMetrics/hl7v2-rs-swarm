@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://schemas.hl7v2-rs.org/config/v1",
   "title": "HL7v2-rs Configuration Schema",
-  "description": "Configuration file for implemented CLI helpers and the standalone HTTP server",
+  "description": "Configuration file consumed by the standalone HTTP/gRPC server through HL7V2_CONFIG",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -100,48 +100,6 @@
           "description": "Whether quarantine output writes a full replayable evidence bundle"
         }
       }
-    },
-    "cli": {
-      "type": "object",
-      "description": "Command-line defaults",
-      "additionalProperties": false,
-      "properties": {
-        "default_version": {
-          "type": "string",
-          "pattern": "^[0-9]+\\.[0-9]+(\\.[0-9]+)?$",
-          "default": "2.5.1",
-          "description": "Default HL7 version used by CLI commands"
-        },
-        "output_format": {
-          "type": "string",
-          "enum": ["text", "json"],
-          "default": "text",
-          "description": "Default CLI output format"
-        }
-      }
-    },
-    "logging": {
-      "type": "object",
-      "description": "Logging defaults",
-      "additionalProperties": false,
-      "properties": {
-        "level": {
-          "type": "string",
-          "enum": ["trace", "debug", "info", "warn", "error"],
-          "default": "info",
-          "description": "Minimum log level"
-        },
-        "log_to_file": {
-          "type": "boolean",
-          "default": false,
-          "description": "Whether logs should also be written to a file"
-        },
-        "log_path": {
-          "type": "string",
-          "minLength": 1,
-          "description": "Optional path for file logging"
-        }
-      }
     }
   },
   "examples": [
@@ -163,14 +121,6 @@
         "write_redacted": true,
         "write_report": true,
         "write_bundle": true
-      },
-      "cli": {
-        "default_version": "2.5.1",
-        "output_format": "text"
-      },
-      "logging": {
-        "level": "info",
-        "log_to_file": false
       }
     }
   ]

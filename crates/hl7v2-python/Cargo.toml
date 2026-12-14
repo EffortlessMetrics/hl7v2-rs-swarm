@@ -19,7 +19,7 @@ crate-type = ["cdylib"]
 doc = false
 
 [dependencies]
-hl7v2 = { version = "1.5.0", path = "../hl7v2", features = [
+hl7v2 = { version = "2.0.0", path = "../hl7v2", features = [
     "profile",
     "ack",
     "normalize",
@@ -27,7 +27,10 @@ hl7v2 = { version = "1.5.0", path = "../hl7v2", features = [
     "synthetic",
     "redact",
 ] }
-pyo3 = { version = "0.29", features = ["extension-module"] }
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+
+[lints]
+workspace = true

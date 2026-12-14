@@ -140,6 +140,9 @@ hl7v2-server --print-config
 Source-checkout command shape:
 
 ```bash
+cargo install --path crates/hl7v2-server --locked --force --root target/hl7v2-server
+target/hl7v2-server/bin/hl7v2-server --print-config
+
 cargo run -q -p hl7v2-server -- --print-config
 cargo run -q -p hl7v2-server --
 ```

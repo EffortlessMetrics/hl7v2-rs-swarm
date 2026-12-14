@@ -149,5 +149,14 @@ cargo run -p xtask -- policy-report
 The gate checks that the workspace MSRV matches the policy ledger, required
 packages inherit workspace lints, staged package rollout is declared, active
 lints match the root manifest, deferred 1.94/1.95 lints remain planned with
-receipts, Clippy test carveouts are absent, and debt entries are complete and
-unexpired. It also validates the retained-exceptions ledger shape.
+receipts, Clippy test carveouts are absent, and debt entries are complete.
+Every debt receipt must also have a valid future expiry date, cite a repository
+path that still exists, name a lint that is enforced (or the rustc
+`dead_code`/`missing_docs` lints activated by the suppression site), and avoid
+duplicating another receipt's lint and path. Expired, stale-path, unknown-lint,
+and duplicate receipts all fail the gate. It also validates the
+retained-exceptions ledger shape.
+
+`policy-report` prints each debt receipt with its remaining lifetime (`ok`,
+`due in N days` inside the 90-day window, or `EXPIRED`) and repeats any
+actionable problem the gate would report.

@@ -74,6 +74,10 @@ jobs:
       - name: Check non-Rust file policy
         run: cargo run -p xtask -- check-file-policy
 
+      - name: Check feature combinations (xtask)
+        run: cargo run -p xtask -- check-features
+        timeout-minutes: 8
+
       - name: Run unit tests
         run: cargo test --lib --workspace --all-features
         timeout-minutes: 3

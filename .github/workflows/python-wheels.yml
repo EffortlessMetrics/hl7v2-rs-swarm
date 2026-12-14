@@ -93,3 +93,253 @@ jobs:
           name: python-wheel-${{ matrix.os }}-py${{ matrix.python-version }}
           path: dist/*.whl
           retention-days: 7
+
+  # The release lanes publish Linux wheels to PyPI. A bare `maturin build` on
+  # ubuntu-latest produces `linux_x86_64` wheels, which PyPI rejects and which
+  # cannot be installed from an index. This job is the manylinux gate: the wheel
+  # is built inside the pypa manylinux image, verified with auditwheel, and its
+  # tag is asserted before the artifact can be uploaded.
+  #
+  # Image choice: manylinux2014 (glibc 2.17) is the oldest PyPI-supported
+  # baseline. The extension has no C dependencies (`ldd` shows only libc,
+  # libgcc_s, libm, libpthread, librt, libdl) and pyo3 abi3-py310 means one
+  # wheel serves CPython 3.10+, so there is no reason to demand glibc 2.28
+  # (manylinux_2_28). Rust 1.95, this crate's MSRV, builds and links against
+  # glibc 2.17 in this image. The digest pin keeps CI and the local proof on
+  # the same toolchain image; bump it deliberately.
+  manylinux-wheel:
+    name: Manylinux wheel (manylinux2014 x86_64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      MANYLINUX_IMAGE: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62fe5a878c2ac82a1b6dd025b930ff665db6204298eff11f5d13cd0c35
+      MANYLINUX_COMPATIBILITY: manylinux2014
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Build wheel in manylinux container
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          docker run --rm \
+            -v "${PWD}:/src" \
+            -v "${PWD}/dist:/out" \
+            -w /src \
+            -e CARGO_TERM_COLOR=always \
+            -e "MANYLINUX_COMPATIBILITY=${MANYLINUX_COMPATIBILITY}" \
+            "${MANYLINUX_IMAGE}" bash -lc '
+              set -euo pipefail
+              # Isolate rustup/cargo from the toolchains the manylinux image
+              # already ships; installing into the image HOME conflicts on the
+              # pre-existing cargo-fmt proxy.
+              export RUSTUP_HOME=/tmp/rustup CARGO_HOME=/tmp/cargo
+              curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+              sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.95.0 --no-modify-path
+              export PATH="/tmp/cargo/bin:$PATH"
+              # rust-toolchain.toml requests rustfmt+clippy; pinning the
+              # toolchain stops rustup from installing those components
+              # on-demand during `cargo metadata` (which fails on the
+              # pre-existing cargo-fmt proxy in this image).
+              export RUSTUP_TOOLCHAIN=1.95.0
+              /opt/python/cp313-cp313/bin/python -m pip install --quiet --upgrade pip "maturin==1.13.1"
+              cd /src
+              /opt/python/cp313-cp313/bin/python -m maturin build --release --out dist \
+                --compatibility "${MANYLINUX_COMPATIBILITY}" \
+                --target-dir /tmp/target
+            '
+
+      - name: Verify wheel with auditwheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "${PWD}/dist:/dist" "${MANYLINUX_IMAGE}" bash -lc '
+            set -euo pipefail
+            for wheel in /dist/*.whl; do
+              auditwheel show "$wheel"
+            done
+          '
+
+      - name: Assert manylinux wheel tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/, found ${#wheels[@]}"
+            ls -l dist
+            exit 1
+          fi
+          wheel="${wheels[0]}"
+          name="$(basename "$wheel")"
+          if [[ ! "$name" =~ ^hl7v2-[0-9]+\.[0-9]+\.[0-9]+-cp310-abi3-manylinux[0-9_]*_x86_64(\.manylinux[0-9_]+_x86_64)*\.whl$ ]]; then
+            echo "::error::wheel is not an abi3-py310 manylinux x86_64 wheel: $name"
+            exit 1
+          fi
+          python - "$wheel" <<'PY'
+          import sys, zipfile
+          wheel = sys.argv[1]
+          with zipfile.ZipFile(wheel) as archive:
+              name = next(n for n in archive.namelist() if n.endswith(".dist-info/WHEEL"))
+              tags = [
+                  line.split(":", 1)[1].strip()
+                  for line in archive.read(name).decode().splitlines()
+                  if line.startswith("Tag:")
+              ]
+          manylinux = [tag for tag in tags if "manylinux" in tag]
+          if not manylinux or any(not tag.startswith("cp310-abi3-") for tag in manylinux):
+              print(f"::error::WHEEL tags are not cp310-abi3 manylinux: {tags}")
+              sys.exit(1)
+          print("manylinux tags:", ", ".join(manylinux))
+          PY
+
+      - name: Audit wheel metadata and SBOM
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, json, sys, zipfile
+          wheels = glob.glob("dist/*.whl")
+          if len(wheels) != 1:
+              print(f"::error::expected exactly one wheel, found {wheels}")
+              sys.exit(1)
+          with zipfile.ZipFile(wheels[0]) as archive:
+              names = archive.namelist()
+              metadata_name = next(n for n in names if n.endswith(".dist-info/METADATA"))
+              metadata = archive.read(metadata_name).decode()
+              for expected in (
+                  "Requires-Python: >=3.10",
+                  "License-Expression: AGPL-3.0-or-later",
+                  "License-File: LICENSE",
+              ):
+                  if expected not in metadata:
+                      print(f"::error::wheel metadata is missing `{expected}`")
+                      sys.exit(1)
+              if not any(n.endswith(".dist-info/licenses/LICENSE") for n in names):
+                  print("::error::wheel does not ship the license file under dist-info/licenses/")
+                  sys.exit(1)
+              sboms = [n for n in names if n.endswith(".cyclonedx.json")]
+              if not sboms:
+                  print("::error::wheel does not embed the maturin CycloneDX SBOM")
+                  sys.exit(1)
+              sbom = json.loads(archive.read(sboms[0]))
+              if sbom.get("bomFormat") != "CycloneDX" or not sbom.get("components"):
+                  print("::error::embedded SBOM is not a populated CycloneDX document")
+                  sys.exit(1)
+              print(f"metadata ok; sbom components={len(sbom['components'])}")
+          PY
+
+      - name: Install manylinux wheel in fresh venv
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv .venv-manylinux
+          . .venv-manylinux/bin/activate
+          python -m pip install --upgrade pip
+          python -m pip install --force-reinstall dist/*.whl
+          python -c "import hl7v2; assert hl7v2.__version__ == '2.0.0', hl7v2.__version__; print(hl7v2.__file__)"
+          python tests/python_smoke/smoke.py
+          python tests/python_smoke/evidence_workflow_guide.py
+          python tests/python_smoke/dirty_evidence_workflow.py
+
+      - name: Upload manylinux wheel artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-manylinux-wheel
+          path: dist/*.whl
+          retention-days: 7
+
+  sdist:
+    name: Source distribution
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v6
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: 1.95.0
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+
+      - name: Install maturin
+        run: python -m pip install --upgrade pip "maturin==1.13.1"
+
+      - name: Build source distribution
+        run: maturin sdist --out dist
+
+      - name: Assert sdist contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import glob, sys, tarfile
+          sdists = glob.glob("dist/*.tar.gz")
+          if len(sdists) != 1:
+              print(f"::error::expected exactly one sdist, found {sdists}")
+              sys.exit(1)
+          with tarfile.open(sdists[0]) as archive:
+              names = archive.getnames()
+          roots = {name.split("/", 1)[0] for name in names}
+          if roots != {"hl7v2-2.0.0"}:
+              print(f"::error::sdist has unexpected root entries: {roots}")
+              sys.exit(1)
+          required = {
+              "pyproject.toml",
+              "Cargo.toml",
+              "Cargo.lock",
+              "LICENSE",
+              "crates/hl7v2-python/Cargo.toml",
+              "crates/hl7v2-python/src/lib.rs",
+              "crates/hl7v2-python/README.md",
+          }
+          relative = {name.split("/", 1)[1] for name in names}
+          missing = sorted(required - relative)
+          if missing:
+              print(f"::error::sdist is missing required files: {missing}")
+              sys.exit(1)
+          leaked = [name for name in names if name.startswith("/") or ".." in name.split("/")]
+          if leaked:
+              print(f"::error::sdist contains absolute or parent-relative paths: {leaked}")
+              sys.exit(1)
+          print(f"sdist ok: {len(names)} entries")
+          PY
+
+      - name: Install from sdist in a repo-free directory
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "${RUNNER_TEMP}/sdist-venv"
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -m pip install --upgrade pip
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -m pip install --no-cache-dir "${GITHUB_WORKSPACE}"/dist/*.tar.gz
+          mkdir -p "${RUNNER_TEMP}/sdist-smoke/tests/python_smoke" "${RUNNER_TEMP}/sdist-smoke/docs/guides"
+          cp -a test_data "${RUNNER_TEMP}/sdist-smoke/"
+          cp -a schemas "${RUNNER_TEMP}/sdist-smoke/"
+          cp -a tests/python_smoke/*.py "${RUNNER_TEMP}/sdist-smoke/tests/python_smoke/"
+          cp docs/guides/python-evidence-workflow.md "${RUNNER_TEMP}/sdist-smoke/docs/guides/"
+          cd "${RUNNER_TEMP}/sdist-smoke"
+          "${RUNNER_TEMP}/sdist-venv/bin/python" -c "import sys, hl7v2; print(hl7v2.__file__); assert hl7v2.__version__ == '2.0.0'; assert 'hl7v2-rs' not in hl7v2.__file__; print([p for p in sys.path if 'hl7v2-rs' in p])"
+          "${RUNNER_TEMP}/sdist-venv/bin/python" tests/python_smoke/smoke.py
+          "${RUNNER_TEMP}/sdist-venv/bin/python" tests/python_smoke/evidence_workflow_guide.py
+          "${RUNNER_TEMP}/sdist-venv/bin/python" tests/python_smoke/dirty_evidence_workflow.py
+
+      - name: Upload sdist artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: python-sdist
+          path: dist/*.tar.gz
+          retention-days: 7

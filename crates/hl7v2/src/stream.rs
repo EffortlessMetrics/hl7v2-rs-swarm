@@ -112,14 +112,14 @@ pub enum StreamError {
     /// Parse error from underlying parser
     #[error("Parse error: {0}")]
     ParseError(String),
-    /// Channel error
-    #[error("Channel error: {0}")]
-    ChannelError(String),
 }
 
 impl From<Error> for StreamError {
     fn from(err: Error) -> Self {
-        StreamError::ParseError(format!("{err:?}"))
+        match err {
+            Error::MessageTooLarge { actual, max } => StreamError::MessageTooLarge { actual, max },
+            other => StreamError::ParseError(format!("{other:?}")),
+        }
     }
 }
 
@@ -152,7 +152,7 @@ impl StreamParserBuilder {
     /// Set the buffer size for the async channel
     ///
     /// This controls how many events can be buffered before backpressure
-    /// is applied to the parser.
+    /// is applied to the parser. A size of 0 is clamped to 1.
     ///
     /// # Arguments
     ///
@@ -204,7 +204,7 @@ impl StreamParserBuilder {
     ///
     /// * `data` - Byte data containing HL7 v2 message data
     pub fn build_async(self, data: Vec<u8>) -> AsyncStreamParser {
-        let (tx, rx) = mpsc::channel(self.buffer_size);
+        let (tx, rx) = mpsc::channel(self.buffer_size.max(1));
         let max_message_size = self.max_message_size;
 
         tokio::spawn(async move {
@@ -425,11 +425,9 @@ impl<D: BufRead> StreamParser<D> {
 
                 // Safety check: if buffer is growing too large without a \r
                 if self.buffer.len() > self.max_message_size {
-                    return Err(Error::InvalidFieldFormat {
-                        details: format!(
-                            "Segment size exceeds maximum allowed size {}",
-                            self.max_message_size
-                        ),
+                    return Err(Error::MessageTooLarge {
+                        actual: self.buffer.len(),
+                        max: self.max_message_size,
                     });
                 }
             }
@@ -449,8 +447,9 @@ impl<D: BufRead> StreamParser<D> {
                 self.in_message = false;
                 self.pre_msh = true;
                 self.current_message_size = 0;
-                return Err(Error::InvalidFieldFormat {
-                    details: format!("Message size {actual_size} exceeds maximum {max_size}"),
+                return Err(Error::MessageTooLarge {
+                    actual: actual_size,
+                    max: max_size,
                 });
             }
         }

@@ -2,7 +2,6 @@
 
 #![expect(
     clippy::unwrap_used,
-    clippy::string_slice,
     reason = "legacy endpoint tests use static fixtures; cleanup is tracked in policy/clippy-debt.toml"
 )]
 
@@ -189,6 +188,7 @@ async fn test_ready_endpoint_returns_ready_status() {
 async fn test_ready_endpoint_returns_503_when_startup_check_failed() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(hl7v2_server::AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,
@@ -242,6 +242,7 @@ async fn test_ready_endpoint_does_not_expose_configured_profile_path_when_not_re
     };
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(hl7v2_server::AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,
@@ -337,11 +338,7 @@ async fn test_metrics_endpoint_returns_prometheus_format() {
             || body_str.is_empty()
             || body_str.contains("hl7v2_"),
         "Metrics should be in Prometheus format, empty, or contain hl7v2 metrics. Got: {}",
-        if body_str.len() > 200 {
-            &body_str[..200]
-        } else {
-            &body_str
-        }
+        body_str.get(..200).unwrap_or(&body_str)
     );
 }
 

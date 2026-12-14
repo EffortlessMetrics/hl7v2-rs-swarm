@@ -389,49 +389,29 @@ pub fn assert_hl7_roundtrips(bytes: &[u8]) {
         )
     });
 
-    // Write the message back to string
-    let rewritten = write_message_to_string(&original);
-
-    // Parse the rewritten message
-    let reparsed = parse(rewritten.as_bytes()).unwrap_or_else(|e| {
+    // Write with the canonical writer and reparse.
+    let rewritten = hl7v2::write(&original);
+    let reparsed = parse(&rewritten).unwrap_or_else(|e| {
         panic!(
             "Rewritten message should parse: {}\nRewritten content: {}",
-            e, rewritten
+            e,
+            String::from_utf8_lossy(&rewritten)
         )
     });
 
-    // Compare segment counts
+    // Deep value comparison: segments, fields, reps, comps, subcomponents,
+    // delimiters, and charsets must all survive the round-trip.
     assert_eq!(
-        original.segments.len(),
-        reparsed.segments.len(),
-        "Segment count mismatch after round-trip: original has {}, reparsed has {}",
-        original.segments.len(),
-        reparsed.segments.len()
+        original,
+        reparsed,
+        "round-trip value mismatch\nrewritten: {}",
+        String::from_utf8_lossy(&rewritten)
     );
-
-    // Compare each segment
-    for (i, (orig, reparsed)) in original
-        .segments
-        .iter()
-        .zip(reparsed.segments.iter())
-        .enumerate()
-    {
-        assert_eq!(
-            orig.id_str(),
-            reparsed.id_str(),
-            "Segment {} ID mismatch: original is {}, reparsed is {}",
-            i,
-            orig.id_str(),
-            reparsed.id_str()
-        );
-        assert_eq!(
-            orig.fields.len(),
-            reparsed.fields.len(),
-            "Segment {} ({}): field count mismatch",
-            i,
-            orig.id_str()
-        );
-    }
+    assert_eq!(
+        rewritten,
+        hl7v2::write(&reparsed),
+        "writer not byte-stable on second write"
+    );
 }
 
 /// Assert that a message has the expected number of segments.
@@ -555,16 +535,6 @@ fn write_atom_to_string(atom: &Atom) -> String {
     }
 }
 
-/// Write a message to a string.
-fn write_message_to_string(message: &Message) -> String {
-    let mut result = String::new();
-    for segment in &message.segments {
-        result.push_str(&write_segment_to_string(segment, &message.delims));
-        result.push('\r');
-    }
-    result
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -647,6 +617,14 @@ mod tests {
     #[test]
     fn test_assert_hl7_roundtrips() {
         let msg = SampleMessages::adt_a01();
+        assert_hl7_roundtrips(msg.as_bytes());
+    }
+
+    #[test]
+    fn test_assert_hl7_roundtrips_preserves_null_repetition_and_subcomponents() {
+        // PID-3 is a null ("") atom, PID-5 carries a ~ repetition and an &
+        // subcomponent; a counts-only round-trip would not catch losing them.
+        let msg = "MSH|^~\\&|App|Fac|||20250128120000||ADT^A01|1|P|2.5\rPID|1||\"\"||Doe^John~Smith^Jane^A&B\r";
         assert_hl7_roundtrips(msg.as_bytes());
     }
 

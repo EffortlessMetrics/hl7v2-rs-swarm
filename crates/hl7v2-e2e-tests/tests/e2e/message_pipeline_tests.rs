@@ -9,13 +9,22 @@ use hl7v2_test_utils::{SampleMessages, assert_hl7_roundtrips};
 
 use super::common::init_tracing;
 
-/// Simple validator for testing
+/// Structural validator for testing: requires an MSH segment with a
+/// non-empty MSH-9 message type, so the Validate step can actually fail.
 struct SimpleValidator;
 
 impl Validator for SimpleValidator {
-    fn validate(&self, _msg: &Message) -> Vec<Issue> {
-        // Basic validation - no issues for valid messages
-        Vec::new()
+    fn validate(&self, msg: &Message) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        if get(msg, "MSH.9").is_none() {
+            issues.push(Issue {
+                code: "MISSING_REQUIRED_FIELD".to_string(),
+                severity: Severity::Error,
+                path: Some("MSH.9".to_string()),
+                detail: "Missing MSH segment or MSH-9 message type".to_string(),
+            });
+        }
+        issues
     }
 }
 
@@ -168,6 +177,65 @@ mod oru_r01_pipeline {
 
         // Step 4: Round-trip
         assert_hl7_roundtrips(raw_message.as_bytes());
+    }
+
+    #[tokio::test]
+    async fn test_full_pipeline_oru_r01_from_disk_fixture() -> Result<(), Box<dyn std::error::Error>>
+    {
+        init_tracing();
+
+        // The disk fixture carries extra OBX rows the inline sample lacks,
+        // so it needs its own pipeline coverage.
+        let fixture_path = format!("{}/fixtures/e2e/full_oru.hl7", env!("CARGO_MANIFEST_DIR"));
+        let raw_message = std::fs::read_to_string(&fixture_path)?;
+
+        let parsed = parse(raw_message.as_bytes())?;
+        assert!(get(&parsed, "MSH.9").is_some());
+
+        let issues = SimpleValidator.validate(&parsed);
+        assert!(issues.iter().all(|i| i.severity != Severity::Error));
+
+        let ack_msg = ack(&parsed, AckCode::AA)?;
+        let ack_bytes = write(&ack_msg);
+        assert!(String::from_utf8_lossy(&ack_bytes).contains("MSA|AA"));
+
+        // Every OBX row from the fixture tail must survive the round-trip,
+        // not just the first one: dropping or reordering OBX|2..5 in the
+        // writer must fail this test.
+        let rewritten = write(&parsed);
+        let reparsed = parse(&rewritten)?;
+        let obx_count = reparsed
+            .segments
+            .iter()
+            .filter(|segment| segment.id.as_slice() == b"OBX")
+            .count();
+        assert_eq!(
+            obx_count,
+            parsed
+                .segments
+                .iter()
+                .filter(|segment| segment.id.as_slice() == b"OBX")
+                .count(),
+            "OBX segment count must survive the round-trip"
+        );
+        assert!(obx_count > 1, "fixture must carry more than one OBX row");
+        // The indexer must resolve distinct rows (otherwise every path
+        // below would compare row 1 with row 1 and prove nothing).
+        assert_ne!(
+            get(&parsed, "OBX[1].5"),
+            get(&parsed, "OBX[2].5"),
+            "OBX segment indexing must resolve distinct rows"
+        );
+        for n in 1..=obx_count {
+            let path = format!("OBX[{n}].5");
+            assert_eq!(
+                get(&reparsed, path.as_str()),
+                get(&parsed, path.as_str()),
+                "OBX row {n} observation value must survive the round-trip"
+            );
+        }
+
+        Ok(())
     }
 
     #[tokio::test]

@@ -16,10 +16,37 @@ use super::common::init_tracing;
 // Helper Functions
 // =========================================================================
 
+/// Locate the built `hl7v2-cli` binary (honoring `CARGO_TARGET_DIR` first,
+/// then the workspace `target/debug`, or the test executable's sibling
+/// debug directory in a default Cargo layout).
+fn cli_binary_path() -> std::path::PathBuf {
+    for var in ["CARGO_BIN_EXE_hl7v2-cli", "CARGO_BIN_EXE_hl7v2_cli"] {
+        if let Ok(path) = std::env::var(var) {
+            return std::path::PathBuf::from(path);
+        }
+    }
+    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
+        let candidate = std::path::Path::new(&target_dir).join("debug/hl7v2-cli");
+        if candidate.exists() || candidate.with_extension("exe").exists() {
+            return candidate;
+        }
+    }
+    let workspace_candidate =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/hl7v2-cli");
+    if workspace_candidate.exists() || workspace_candidate.with_extension("exe").exists() {
+        return workspace_candidate;
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(debug_dir) = exe.parent().and_then(|deps| deps.parent())
+    {
+        return debug_dir.join("hl7v2-cli");
+    }
+    workspace_candidate
+}
+
 /// Create a CLI command
-#[allow(deprecated)]
 fn cli() -> Command {
-    Command::cargo_bin("hl7v2-cli").expect("Failed to find hl7v2-cli binary")
+    Command::new(cli_binary_path())
 }
 
 /// Create a temporary HL7 file

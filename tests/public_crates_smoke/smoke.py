@@ -137,13 +137,172 @@ def rust_library_smoke(scratch: Path, env: dict[str, str], toolchain: str, versi
 
 def cli_smoke(scratch: Path, env: dict[str, str], toolchain: str, version: str) -> None:
     root = scratch / "cli-install"
+    fixtures = scratch / "cli-fixtures"
+    workdir = scratch / "cli-workdir"
+    fixture_message = fixtures / "valid.hl7"
+    invalid_message = fixtures / "invalid.hl7"
+    profile = fixtures / "generic.yaml"
+    policy = fixtures / "safe-analysis.toml"
+    normalization_output = workdir / "normalized.hl7"
+    redaction_report = workdir / "redact.json"
+    validation_report = workdir / "validation.json"
+    diff_report = workdir / "diff.json"
+    bundle_root = workdir / "bundle"
+    receipt_report = workdir / "receipt.json"
+
     run(
         cargo(toolchain)
         + ["install", "hl7v2-cli", "--version", version, "--root", str(root)],
         env=env,
     )
-    result = run([str(bin_path(root, "hl7v2-cli")), "doctor", "--format", "json"], env=env)
-    report = json.loads(result.stdout)
+    doctor_result = run([str(bin_path(root, "hl7v2-cli")), "doctor", "--format", "json"], env=env)
+    for d in [fixtures, workdir]:
+        d.mkdir(parents=True, exist_ok=True)
+    fixture_message.write_bytes(
+        b"MSH|^~\\&|SEND|FAC|RECV|FAC|202605160101||ADT^A01|CTRL1|P|2.5\r"
+        b"PID|1||MRN-1^^^HOSP^MR||Example^Patient"
+    )
+    invalid_message.write_bytes(
+        b"MSH|^~\\&|SEND|FAC|RECV|FAC|202605160101||ADT^A01|CTRL2|P|2.5\r"
+        b"PID||||||"
+    )
+    profile.write_text(
+        "message_structure: \"GENERIC\"\n"
+        "version: \"2.5\"\n"
+        "segments:\n"
+        "  - id: \"MSH\"\n"
+        "  - id: \"PID\"\n"
+        "constraints:\n"
+        "  - path: \"PID.3\"\n"
+        "    required: true\n",
+        encoding="utf-8",
+    )
+    policy.write_text(
+        '[[rules]]\n'
+        'path = "PID.3"\n'
+        'action = "hash"\n'
+        'reason = "hash patient identifier"\n'
+        '\n'
+        '[[rules]]\n'
+        'path = "PID.5"\n'
+        'action = "drop"\n'
+        'reason = "drop patient name"\n',
+        encoding="utf-8",
+    )
+    parse_result = run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "parse",
+            str(fixture_message),
+            "--json",
+        ],
+        env=env,
+    )
+    parsed = json.loads(parse_result.stdout)
+    if "segments" not in parsed:
+        raise RuntimeError("parse should emit message segments")
+
+    run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "val",
+            str(fixture_message),
+            "--profile",
+            str(profile),
+            "--report",
+            "json",
+            "--output",
+            str(validation_report),
+        ],
+        env=env,
+    )
+    with validation_report.open(encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("valid") is not True:
+        raise RuntimeError(f"expected validation payload to pass: {payload}")
+
+    run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "norm",
+            str(fixture_message),
+            "--canonical-delims",
+            "--output",
+            str(normalization_output),
+        ],
+        env=env,
+    )
+    if normalization_output.stat().st_size <= 0:
+        raise RuntimeError("normalized message should not be empty")
+
+    run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "redact",
+            str(fixture_message),
+            "--policy",
+            str(policy),
+            "--format",
+            "json",
+            "--schema-version",
+            "2",
+            "--output",
+            str(redaction_report),
+        ],
+        env=env,
+    )
+    with redaction_report.open(encoding="utf-8") as f:
+        payload = json.load(f)
+    if not payload.get("receipt", {}).get("phi_removed"):
+        raise RuntimeError(f"expected redaction to remove PHI in payload: {payload}")
+
+    run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "corpus",
+            "diff",
+            str(fixture_message),
+            str(invalid_message),
+            "--profile",
+            str(profile),
+            "--format",
+            "json",
+            "--output",
+            str(diff_report),
+        ],
+        env=env,
+    )
+    with diff_report.open(encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("diff_version") != "1":
+        raise RuntimeError(f"unexpected corpus diff schema version: {payload}")
+
+    run(
+        [
+            str(bin_path(root, "hl7v2-cli")),
+            "bundle",
+            str(fixture_message),
+            "--profile",
+            str(profile),
+            "--redact-policy",
+            str(policy),
+            "--out",
+            str(bundle_root),
+            "--schema-version",
+            "2",
+            "--output",
+            str(receipt_report),
+        ],
+        env=env,
+    )
+    with receipt_report.open(encoding="utf-8") as f:
+        payload = json.load(f)
+    if payload.get("bundle_version") != "1":
+        raise RuntimeError(
+            f"bundle should emit bundle_version 1: {payload.get('bundle_version')}"
+        )
+
+    report = json.loads(doctor_result.stdout)
     if report.get("version") != version:
         raise RuntimeError(f"unexpected CLI version in doctor report: {report.get('version')}")
 

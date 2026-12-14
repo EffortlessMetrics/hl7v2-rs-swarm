@@ -584,6 +584,16 @@ temporal_rules:
         assert_eq!(parse_tolerance("5m"), chrono::Duration::try_minutes(5));
         assert_eq!(parse_tolerance("2h"), chrono::Duration::try_hours(2));
         assert_eq!(parse_tolerance("1d"), chrono::Duration::try_days(1));
+        assert_eq!(
+            parse_tolerance("1y"),
+            chrono::Duration::try_days(365),
+            "a year tolerance is approximated as 365 days"
+        );
+        assert_eq!(
+            parse_tolerance("150y"),
+            chrono::Duration::try_days(150 * 365),
+            "the shipped example-profile age window must parse"
+        );
         assert_eq!(parse_tolerance(" 5m "), chrono::Duration::try_minutes(5));
         assert_eq!(parse_tolerance("0s"), chrono::Duration::try_seconds(0));
 
@@ -597,6 +607,8 @@ temporal_rules:
             "5min",
             "-5m",
             "5x",
+            "5w",
+            "y",
             "€",
             "5€",
             "9999999999999999999d",
@@ -984,6 +996,63 @@ PID|1||111^^^HOSP^MR|||||||||||||||||||||||\r",
         );
         assert_eq!(probs[0].code, "MISSING_REQUIRED_FIELD");
         assert_eq!(probs[0].path.as_deref(), Some("PID.5"));
+    }
+
+    #[test]
+    fn test_constraint_in_checks_unqualified_path_scalar_only() {
+        let y = r#"
+message_structure: "adt_constraint_in_scalar"
+version: "2.5.1"
+segments:
+  - id: "PID"
+constraints:
+  - path: "PID.3"
+    in:
+      - "HOSP"
+"#;
+        let msg = parse(
+            b"MSH|^~\\&|ADT|FAC|EHR|FAC|20250101000000||ADT^A01|MSG1|P|2.5.1\r\
+PID|1||MRN^^^HOSP^MR|||||||||||||||||||||||\r",
+        )
+        .unwrap();
+        let p: Profile = load_profile(y).unwrap();
+        let probs = validate(&msg, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "constraint should validate unqualified PID-3 as first component only: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "VALUE_NOT_IN_CONSTRAINT");
+        assert_eq!(probs[0].path.as_deref(), Some("PID.3"));
+    }
+
+    #[test]
+    fn test_constraint_pattern_checks_unqualified_path_scalar_only() {
+        let y = r#"
+message_structure: "adt_constraint_pattern_scalar"
+version: "2.5.1"
+segments:
+  - id: "PID"
+constraints:
+  - path: "PID.3"
+    pattern: "^HOSP$"
+"#;
+        let msg = parse(
+            b"MSH|^~\\&|ADT|FAC|EHR|FAC|20250101000000||ADT^A01|MSG1|P|2.5.1\r\
+PID|1||MRN^^^HOSP^MR|||||||||||||||||||||||\r",
+        )
+        .unwrap();
+        let p: Profile = load_profile(y).unwrap();
+        let probs = validate(&msg, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "pattern should validate unqualified PID-3 as first component only: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "PATTERN_MISMATCH");
+        assert_eq!(probs[0].path.as_deref(), Some("PID.3"));
     }
 
     #[test]
@@ -1552,6 +1621,69 @@ constraints:
         assert_eq!(report_v2.tool_name, "hl7v2");
         assert_eq!(report_v2.tool_version, "1.3.0");
         assert_eq!(report_v2.report.issue_count, 0);
+    }
+
+    #[test]
+    fn test_lint_profile_yaml_accepts_year_tolerance() {
+        // The shipped ADT_A01/ORU_R01 example profiles declare `150y`/`1y`.
+        // Before year support existed those profiles failed our own lint and the
+        // window silently degraded to zero tolerance at validation time.
+        let y = r#"
+message_structure: "ADT_A01"
+version: "2.5.1"
+segments:
+  - id: "MSH"
+  - id: "PID"
+temporal_rules:
+  - id: "dob-within-150y"
+    description: "date of birth must be within 150 years of the message time"
+    before: "PID.7"
+    after: "MSH.7"
+    tolerance: "150y"
+"#;
+
+        let report = lint_profile_yaml(y);
+
+        assert!(report.valid, "year tolerance must lint clean: {report:?}");
+        assert_eq!(report.issue_count, 0);
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "invalid_temporal_tolerance"),
+            "150y must not be reported as invalid: {report:?}"
+        );
+    }
+
+    #[test]
+    fn test_lint_profile_yaml_accepts_after_operator() {
+        // `after` mirrors `before` in check_rule_condition; the linter must
+        // recognize it instead of emitting unknown_rule_condition_operator.
+        let y = r#"
+message_structure: "xfield_after"
+version: "2.5.1"
+segments:
+  - id: "PV1"
+cross_field_rules:
+  - id: "discharge-after-admit"
+    description: ""
+    conditions:
+      - field: "PV1.45"
+        operator: "after"
+        value: "PV1.44"
+    actions: []
+"#;
+
+        let report = lint_profile_yaml(y);
+
+        assert!(report.valid, "after must lint clean: {report:?}");
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "unknown_rule_condition_operator"),
+            "after must not be reported as unknown: {report:?}"
+        );
     }
 
     #[test]

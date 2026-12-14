@@ -232,6 +232,13 @@ impl Default for FileBatch {
 /// structure, is missing required batch segments, contains malformed messages,
 /// or declares a trailer message count that does not match the parsed messages.
 pub fn parse_batch(data: &[u8]) -> Result<FileBatch, BatchError> {
+    if data.len() > crate::parser::MAX_BATCH_SIZE {
+        return Err(BatchError::InvalidStructure(format!(
+            "Batch size {} exceeds maximum allowed size {}",
+            data.len(),
+            crate::parser::MAX_BATCH_SIZE
+        )));
+    }
     let text = std::str::from_utf8(data)
         .map_err(|_err| BatchError::InvalidStructure("Invalid UTF-8 data".to_string()))?;
 
@@ -723,6 +730,23 @@ mod tests {
         } else {
             Err(std::io::Error::other(message).into())
         }
+    }
+
+    #[test]
+    fn facade_parse_batch_rejects_oversized_input() -> Result<(), Box<dyn std::error::Error>> {
+        let oversized = vec![b'x'; crate::parser::MAX_BATCH_SIZE + 1];
+        let result = parse_batch(&oversized);
+
+        require(
+            matches!(
+                result,
+                Err(BatchError::InvalidStructure(message))
+                    if message.contains("exceeds maximum allowed size")
+            ),
+            "oversized batch input should fail before UTF-8 decoding",
+        )?;
+
+        Ok(())
     }
 
     #[test]

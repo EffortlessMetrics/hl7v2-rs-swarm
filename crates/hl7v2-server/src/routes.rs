@@ -7,7 +7,6 @@ use axum::{
     routing::{get, post},
 };
 use std::sync::Arc;
-use tower_governor::{GovernorLayer, governor::GovernorConfigBuilder};
 use tower_http::{
     compression::CompressionLayer,
     cors::{AllowOrigin, Any, CorsLayer},
@@ -23,21 +22,34 @@ use crate::handlers::{
 };
 use crate::metrics::{metrics_handler, middleware::metrics_middleware};
 use crate::middleware::{auth_middleware, create_concurrency_limit_layer};
+use crate::rate_limit::{RateLimiter, rate_limit_middleware};
 use crate::server::{AppState, CorsAllowedOrigins};
 
 /// OpenAPI specification content
 const OPENAPI_YAML: &str = include_str!(env!("HL7V2_OPENAPI_YAML"));
 
-/// Build the application router
+/// Build the application router without per-client rate limiting.
+///
+/// This is the embedding/testing entry point: it keeps the pre-rate-limiter
+/// behaviour for callers that own their own admission control. [`Server::serve`]
+/// uses [`build_router_with_rate_limit`] with the configured limiter, which is
+/// what production deployments run.
+///
+/// [`Server::serve`]: crate::Server::serve
 pub fn build_router(state: Arc<AppState>) -> Router {
-    // Rate limit configuration: 100 requests per minute per IP
-    let governor_conf = Arc::new(
-        GovernorConfigBuilder::default()
-            .per_second(2) // approximately 120 per minute
-            .burst_size(20)
-            .finish()
-            .unwrap(),
-    );
+    build_router_with_rate_limit(state, Arc::new(RateLimiter::disabled()))
+}
+
+/// Build the application router with a shared per-client rate limiter.
+///
+/// The limiter is applied to the `/hl7/*` API surface only. `/health`,
+/// `/ready` and `/metrics` stay outside the rate-limited subtree so probes and
+/// monitoring keep working while a client is throttled.
+pub fn build_router_with_rate_limit(
+    state: Arc<AppState>,
+    rate_limiter: Arc<RateLimiter>,
+) -> Router {
+    let max_body_size = state.max_body_size;
 
     // Create API routes
     let mut api_routes = Router::new()
@@ -64,6 +76,14 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         ));
     }
 
+    // Per-client rate limiting is the outermost API layer so unauthenticated
+    // floods are shed before they reach auth or handlers. Health, readiness and
+    // metrics routes are deliberately not part of this subtree.
+    api_routes = api_routes.layer(middleware::from_fn_with_state(
+        rate_limiter,
+        rate_limit_middleware,
+    ));
+
     let cors_layer = build_cors_layer(&state.cors_allowed_origins);
 
     // Main router
@@ -85,13 +105,13 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/ready", get(ready_handler))
         .route("/metrics", get(metrics_handler))
         .nest("/hl7", api_routes)
+        .layer(axum::extract::DefaultBodyLimit::max(max_body_size))
         .with_state(state)
         // Middleware layers (bottom to top execution order)
         .layer(middleware::from_fn(metrics_middleware))
         .layer(CompressionLayer::new())
         .layer(cors_layer)
         .layer(TraceLayer::new_for_http())
-        .layer(GovernorLayer::new(governor_conf))
         .layer(create_concurrency_limit_layer()) // Concurrency limiting applied first (last in stack)
 }
 
@@ -131,6 +151,7 @@ mod tests {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let api_key = deterministic_api_key(seed);
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: Some(api_key.clone()),
@@ -153,7 +174,7 @@ mod tests {
             }
         });
 
-        serde_json::to_string(&request_body).unwrap()
+        serde_json::to_string(&request_body).expect("test fixture should be valid")
     }
 
     async fn request_parse(app: Router, api_key: Option<&str>) -> (StatusCode, Vec<u8>) {
@@ -166,17 +187,26 @@ mod tests {
             .method("POST")
             .header("Content-Type", "application/json")
             .body(Body::from(parse_request_payload()))
-            .unwrap();
+            .expect("test fixture should be valid");
 
         if let Some(key) = api_key {
-            request
-                .headers_mut()
-                .insert("X-API-Key", axum::http::HeaderValue::from_str(key).unwrap());
+            request.headers_mut().insert(
+                "X-API-Key",
+                axum::http::HeaderValue::from_str(key).expect("test fixture should be valid"),
+            );
         }
 
-        let response = app.oneshot(request).await.unwrap();
+        let response = app
+            .oneshot(request)
+            .await
+            .expect("test fixture should be valid");
         let status = response.status();
-        let body = response.into_body().collect().await.unwrap().to_bytes();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("test fixture should be valid")
+            .to_bytes();
         (status, body.to_vec())
     }
 
@@ -184,6 +214,7 @@ mod tests {
     async fn test_health_endpoint() {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: None,
@@ -205,15 +236,20 @@ mod tests {
                     ))))
                     .uri("/health")
                     .body(Body::empty())
-                    .unwrap(),
+                    .expect("test fixture should be valid"),
             )
             .await
-            .unwrap();
+            .expect("test fixture should be valid");
 
         assert_eq!(response.status(), StatusCode::OK);
 
-        let body = response.into_body().collect().await.unwrap().to_bytes();
-        let body_str = String::from_utf8(body.to_vec()).unwrap();
+        let body = response
+            .into_body()
+            .collect()
+            .await
+            .expect("test fixture should be valid")
+            .to_bytes();
+        let body_str = String::from_utf8(body.to_vec()).expect("test fixture should be valid");
         assert!(body_str.contains("\"status\":\"healthy\""));
     }
 
@@ -221,6 +257,7 @@ mod tests {
     async fn test_parse_endpoint() {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: None,
@@ -255,17 +292,24 @@ mod tests {
                     .uri("/hl7/parse")
                     .method("POST")
                     .header("Content-Type", "application/json")
-                    .body(Body::from(serde_json::to_string(&request_body).unwrap()))
-                    .unwrap(),
+                    .body(Body::from(
+                        serde_json::to_string(&request_body).expect("test fixture should be valid"),
+                    ))
+                    .expect("test fixture should be valid"),
             )
             .await
-            .unwrap();
+            .expect("test fixture should be valid");
 
         assert_eq!(response.status(), StatusCode::OK);
 
-        let body_bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body_bytes = response
+            .into_body()
+            .collect()
+            .await
+            .expect("test fixture should be valid")
+            .to_bytes();
         let response_data: crate::models::ParseResponse =
-            serde_json::from_slice(&body_bytes).unwrap();
+            serde_json::from_slice(&body_bytes).expect("test fixture should be valid");
 
         assert_eq!(response_data.metadata.message_type, "ADT^A01");
         assert_eq!(response_data.metadata.version, "2.5");
@@ -290,7 +334,7 @@ mod tests {
 
         assert_eq!(status, StatusCode::OK);
         let response_data: crate::models::ParseResponse =
-            serde_json::from_slice(&body_bytes).unwrap();
+            serde_json::from_slice(&body_bytes).expect("test fixture should be valid");
 
         assert_eq!(response_data.metadata.message_type, "ADT^A01");
         assert_eq!(response_data.metadata.version, "2.5");

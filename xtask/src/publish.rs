@@ -23,6 +23,9 @@ pub(crate) enum PublishSurface {
     /// Binding backend crates for foreign-language packages.
     Bindings,
     /// Primary Rust product crates plus publishable binding backend crates.
+    /// Inventory/topological order only: the release order is the primary
+    /// graph (`hl7v2`, `hl7v2-server`, `hl7v2-cli`); bindings publish
+    /// through a separate binding-backend decision (see RELEASE_PROCESS.md).
     AllPublishable,
 }
 

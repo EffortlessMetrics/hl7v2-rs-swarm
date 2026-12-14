@@ -2,3 +2,9 @@
 *.sh text eol=lf
 .envrc text eol=lf
 policy/no-panic-baseline.toml text eol=lf linguist-generated=true
+test_data/*.hl7 text eol=lf
+test_data/**/*.hl7 text eol=lf
+test_data/*.yaml text eol=lf
+test_data/**/*.yaml text eol=lf
+test_data/*.yml text eol=lf
+test_data/**/*.yml text eol=lf

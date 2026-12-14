@@ -19,3 +19,5 @@ For the broader documentation map and historical receipt boundaries, see
 | [Python Evidence Workflow](python-evidence-workflow.md) | You want to use the Python binding for validation reports, corpus diffs, redaction, bundles, and replay in notebooks or QA scripts. |
 | [Python TestPyPI Release Proof](python-testpypi-release-proof.md) | You need to prove the separate `hl7v2` Python distribution through TestPyPI without changing the primary Rust product graph. |
 | [Python PyPI Release](python-pypi-release.md) | You have completed TestPyPI proof and need the guarded production PyPI release path for the separate Python package. |
+| [Python Trusted Publishing Runbook](python-trusted-publishing-runbook.md) | You need the human-only PyPI/TestPyPI publisher, environment, and dry-run checklist, and the line between artifact qualification and upload authorization. |
+| [Migration 2.0](migration-2-0.md) | You are upgrading from 1.5.0 and need the breaking-change checklist with before/after code. |

@@ -29,7 +29,10 @@ jobs:
   wheel_proof:
     name: Build and smoke wheel
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
+    env:
+      MANYLINUX_IMAGE: quay.io/pypa/manylinux2014_x86_64@sha256:87d00d62fe5a878c2ac82a1b6dd025b930ff665db6204298eff11f5d13cd0c35
+      MANYLINUX_COMPATIBILITY: manylinux2014
     outputs:
       package_version: ${{ steps.package.outputs.version }}
 
@@ -82,7 +85,72 @@ jobs:
           PY
 
       - name: Build wheel
-        run: maturin build --release --out dist
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          docker run --rm \
+            -v "${PWD}:/src" \
+            -v "${PWD}/dist:/out" \
+            -w /src \
+            -e "MANYLINUX_COMPATIBILITY=${MANYLINUX_COMPATIBILITY}" \
+            "${MANYLINUX_IMAGE}" bash -lc '
+              set -euo pipefail
+              curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh
+              sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.95.0 --no-modify-path
+              export PATH="/root/.cargo/bin:$PATH"
+              /opt/python/cp313-cp313/bin/python -m pip install --quiet --upgrade pip "maturin==1.13.1"
+              cd /src
+              /opt/python/cp313-cp313/bin/python -m maturin build --release --out dist --compatibility "${MANYLINUX_COMPATIBILITY}" --target-dir /tmp/target
+            '
+
+      - name: Verify wheel with auditwheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "${PWD}/dist:/dist" "${MANYLINUX_IMAGE}" bash -lc '
+            set -euo pipefail
+            for wheel in /dist/*.whl; do
+              auditwheel show "$wheel"
+            done
+          '
+
+      - name: Assert manylinux wheel tag
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          wheels=(dist/*.whl)
+          if [ "${#wheels[@]}" -ne 1 ]; then
+            echo "::error::expected exactly one wheel in dist/, found ${#wheels[@]}"
+            ls -l dist
+            exit 1
+          fi
+          wheel="${wheels[0]}"
+          name="$(basename "$wheel")"
+          if [[ ! "$name" =~ ^hl7v2-[0-9]+\.[0-9]+\.[0-9]+-cp310-abi3-manylinux[0-9_]*_x86_64(\.manylinux[0-9_]+_x86_64)*\.whl$ ]]; then
+            echo "::error::wheel is not an abi3-py310 manylinux x86_64 wheel: $name"
+            exit 1
+          fi
+          python - "$wheel" <<'PY'
+          import sys, zipfile
+          wheel = sys.argv[1]
+          with zipfile.ZipFile(wheel) as archive:
+              name = next(n for n in archive.namelist() if n.endswith(".dist-info/WHEEL"))
+              tags = [
+                  line.split(":", 1)[1].strip()
+                  for line in archive.read(name).decode().splitlines()
+                  if line.startswith("Tag:")
+              ]
+          manylinux = [tag for tag in tags if "manylinux" in tag]
+          if not manylinux or any(not tag.startswith("cp310-abi3-") for tag in manylinux):
+              print(f"::error::WHEEL tags are not cp310-abi3 manylinux: {tags}")
+              sys.exit(1)
+          print("manylinux tags:", ", ".join(manylinux))
+          PY
+
+      - name: Build source distribution
+        run: maturin sdist --out dist
 
       - name: Install built wheel in fresh venv
         shell: bash
@@ -99,7 +167,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: python-testpypi-wheel
-          path: dist/*.whl
+          path: dist/*
           retention-days: 7
 
   publish_testpypi:
@@ -234,7 +302,7 @@ jobs:
 
       - name: Publish package distributions to TestPyPI
         if: ${{ inputs.publish_to_testpypi }}
-        uses: pypa/gh-action-pypi-publish@v1.14.0
+        uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b # v1.14.0
         with:
           repository-url: https://test.pypi.org/legacy/
           packages-dir: dist/

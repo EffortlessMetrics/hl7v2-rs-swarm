@@ -149,6 +149,22 @@ jobs:
           else:
               reason = "no mutation label or high-risk diff"
 
+          # A release-sized diff yields hundreds of mutants, so the advisory PR
+          # lane exhausts its job budget without finishing. Nightly runs the
+          # full workspace mutation; cap the PR lane by diff size instead of
+          # reporting a timeout as a defect.
+          MAX_ADVISORY_DIFF_FILES = 80
+          if (
+              run_mutation
+              and event_name == "pull_request"
+              and len(changed) > MAX_ADVISORY_DIFF_FILES
+          ):
+              run_mutation = False
+              reason = (
+                  f"diff-too-large:{len(changed)}-files "
+                  "(full runtime mutation runs nightly)"
+              )
+
           output = Path(os.environ["GITHUB_OUTPUT"])
           with output.open("a", encoding="utf-8") as handle:
               handle.write(f"run_mutation={str(run_mutation).lower()}\n")
@@ -194,7 +210,7 @@ jobs:
     runs-on: ubuntu-latest
     needs: plan
     if: needs.plan.outputs.run_mutation == 'true'
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - name: Checkout repository
         uses: actions/checkout@v6
@@ -216,6 +232,9 @@ jobs:
         run: cargo install cargo-mutants --version 26.1.2 --locked
 
       - name: Run targeted mutation
+        # Advisory lane: a timeout or surviving mutant is review input, not a
+        # blocking PR gate. The summary records the status either way.
+        continue-on-error: true
         env:
           BASE_REF: ${{ github.base_ref }}
           EVENT_NAME: ${{ github.event_name }}
@@ -240,7 +259,7 @@ jobs:
             --all-features \
             "${mutation_scope[@]}" \
             --timeout 300 \
-            --jobs 2 \
+            --jobs 4 \
             --output target/mutation \
             --no-shuffle \
             --test-workspace true

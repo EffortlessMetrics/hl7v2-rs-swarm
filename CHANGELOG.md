@@ -9,6 +9,128 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the unused `hl7v2-cli` config-file loader (`src/config.rs`). The CLI
+  is configured by command flags, and `HL7V2_CONFIG` is consumed by the
+  standalone server through `ServerConfig`, which is what the documentation
+  already described. `config.example.toml` and
+  `schemas/config/hl7v2-config-v1.schema.json` now document only the
+  implemented `[server]`, `[ack]`, and `[quarantine]` sections; the previously
+  documented `[cli]` and `[logging]` sections were never read by any binary.
+- Debt receipts for the removed CLI config module, the test-only metric
+  accessor, and the fixed formatting/`let...else`/panic-doc sites are gone;
+  `clippy::error_impl_error` moved to `policy/clippy-exceptions.toml` as an
+  intentional public-API exception.
+
+### Fixed
+
+- `cargo run -p xtask -- check-lint-policy` now fails on expired debt receipts,
+  receipts whose path no longer exists, receipts for lints outside the enforced
+  workspace surface, and duplicate lint/path receipts. `policy-report` prints
+  each receipt's remaining lifetime and any actionable problem.
+
+## [2.0.0] - 2026-12-13
+
+### Release-candidate hardening
+
+- Server: added per-client token-bucket rate limiting to **both** HTTP and gRPC,
+  enabled by default at 2 req/s with a burst of 20. gRPC previously had no
+  per-client limit; the HTTP limiter was compiled in and unconfigurable.
+  Configure with `HL7V2_RATE_LIMIT_ENABLED`, `HL7V2_RATE_LIMIT_PER_SECOND`,
+  `HL7V2_RATE_LIMIT_BURST`, `HL7V2_RATE_LIMIT_MAX_CLIENTS`, and
+  `HL7V2_TRUST_PROXY_HEADERS`. Rejections are `429` (HTTP) and
+  `RESOURCE_EXHAUSTED` (gRPC) with a retry hint and no client address or PHI.
+- Server: added bounded graceful shutdown. SIGTERM/SIGINT stop new work, let
+  in-flight requests finish, flip `/ready` to 503, and abort anything still
+  running at `HL7V2_SHUTDOWN_TIMEOUT_SECS` (default 25). `/health` keeps
+  reporting liveness.
+- Server: `HL7V2_MAX_BODY_SIZE` is now honored from the environment (it was
+  previously only a CLI flag), and `--print-config` reports the effective rate
+  limit and shutdown deadline.
+- Server config: `ServerConfig` gained `rate_limit` and `shutdown_timeout`
+  fields, which is source-breaking for exhaustive struct literals.
+- Core: fixed component-path redaction only applying to the first field
+  repetition, which could leave PHI in later repetitions while the safe-analysis
+  receipt still reported the rule as `Applied`.
+- Core: fixed batch and file-batch writers escaping their own encoding
+  characters (`BHS|^~\E\&|`) and re-deriving delimiters per nested batch, which
+  produced output the crate's own parser cannot read.
+- Conformance: added the `y` tolerance unit (365-day approximation), the `after`
+  condition operator, and support for every legal HL7 timestamp precision in
+  temporal rules; minute-precision `MSH-7` and hour precision previously failed
+  as `INVALID_DATETIME`.
+- Profiles: the shipped `ADT_A01` and `ORU_R01` examples now pass their own
+  linter and validate the built-in sample (they used `150y`/`1y` tolerances, a
+  `NOW` path, an unimplemented operator, and inverted ordering rules).
+- Security: cleared the advisory backlog (19 vulnerabilities, 5 denied warnings)
+  with a surgical dependency update; `cargo audit` with the CI ignore set now
+  exits 0.
+- Python: the wheel is built in the pinned manylinux2014 container with
+  `auditwheel` verification and a CI guard that rejects non-manylinux tags; the
+  sdist installs from source on Windows and Linux; metadata uses PEP 639;
+  `cp310-abi3` is verified on CPython 3.10 through 3.13; the publish action is
+  pinned to a commit SHA and PyPI requires a same-SHA TestPyPI proof.
+- Deployment: added a fail-closed container publish workflow (build, smoke,
+  optional GHCR push with `provenance: mode=max` and SBOM, digest receipt
+  artifact), digest-pinned manifest rendering, and corrected Kubernetes
+  manifests (existing ConfigMaps, Secret-wired API key, startup probe,
+  40 s termination grace).
+- Policy: deleted the unwired `hl7v2-cli` config loader (the real
+  `ServerConfig` path was already wired), removed the unread `[cli]`/`[logging]`
+  config sections, retired 9 of 22 clippy-debt receipts, and made
+  `check-lint-policy` reject stale, expired, unenforced, and duplicate receipts.
+
+### Breaking Changes
+
+- Bumped the workspace and all inter-crate version pins from 1.5.0 to 2.0.0.
+  Manual review against v1.5.0 found a major break: profile structs
+  gained public fields, so this release cannot ship as 1.x.
+- Added `required` and `repetition` to `SegmentSpec`, `hl7_table` to
+  `ValueSet`, and `required`/`repetition` to `ProfileExplainSegment`; the
+  three structs are now `#[non_exhaustive]`.
+- ACK generation now writes MSH-9 as `ACK^<trigger>^ACK` and generates a new
+  MSH-10 control ID for each ACK; the original control ID remains in MSA-2.
+- `parse`/`parse_mllp` now reject inputs over 32 MiB and batch entry points
+  reject inputs over 256 MiB with the new `Error::MessageTooLarge` variant.
+- Removed the unused `sqlx` dependency from the `persistent-cache` feature;
+  the profile cache remains an in-memory L1 LRU with no PostgreSQL L2 tier.
+- Removed the `StreamError::ChannelError` variant; oversized input now
+  surfaces as `StreamError::MessageTooLarge` and all other failures as
+  `StreamError::ParseError`. Exhaustive matches on `StreamError` must drop
+  the `ChannelError` arm.
+
+### Fixed
+
+- Fixed a debug-build subtract-overflow panic when a manually constructed
+  MSH field-0 `Path`/`LocatedPath` was used with `get_located` or
+  `get_presence_located`.
+- Wired `ServerConfig::max_body_size` into the HTTP router with
+  `DefaultBodyLimit`; it previously applied only to gRPC.
+- Fixed `PersistentProfileCache::new(0)` panicking; capacity 0 now clamps to 1.
+- Upgraded vulnerable dependencies (pyo3 0.30, utoipa-swagger-ui 10, zip 9,
+  rustls, quinn-proto, h2, serde_json, url, lru 0.18, and others) so the gated
+  `cargo audit` run reports no vulnerabilities.
+- Made xtask policy expiry checks use the real calendar date instead of a
+  frozen 2026-05-06, and renewed the expired clippy-debt and CI-lane receipts
+  to 2027-06-30.
+- Corrected stale `hl7v2 serve`/`hl7v2 doctor` commands in `docs/STATUS.md`
+  to the installed `hl7v2-cli` binary name.
+- Fixed the file-policy checker to auto-allow `LICENSE`/`NOTICE` files in
+  nested crate directories; the four publishable crates now ship a `LICENSE`
+  file for `cargo package`.
+- Fixed `xtask gate --only` accepting unknown values silently; the flag is
+  now a validated enum, and a stale no-panic baseline fails the check
+  instead of passing with drift.
+- Fixed gRPC and HTTP error responses leaking internal error detail; clients
+  now receive static text and the detail is only logged.
+- Fixed the streaming facade never surfacing `StreamError::MessageTooLarge`
+  and clamping a zero builder buffer size; `StreamError` is re-exported at
+  the crate root.
+- Fixed the `profile-core` feature missing its `sha2` dependency, and
+  removed the BOM and LF separators from HL7 disk fixtures so they match
+  the CR-separated inline samples.
+
 ### Added
 
 - Added gRPC enhanced ACK parity for commit ACK codes `CA`, `CE`, and `CR`
@@ -261,6 +383,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command repair and finite numeric validation fix landed on `main`.
 - Recorded the first hosted-traffic calibration audit for the advisory `ripr`
   evidence surface and kept the lane non-blocking.
+- Added real readiness and uptime to the gRPC health check, plus tonic
+  server concurrency limits (100) and a 30 second request timeout.
+- Added `abi3-py310` to the Python bindings so one wheel covers CPython
+  3.10 and later, and publish the sdist from the Python release workflows.
+- Added `xtask check-features` and wired it into the CI fast stage.
+- Added a fixture drift-guard test that fails when `hl7v2-test-utils`
+  disk fixtures diverge from the inline `SampleMessages` strings, and
+  strengthened `assert_hl7_roundtrips` to deep-compare field values.
+- Pinned `flake.nix` to Rust 1.95.0 and built its Rust platform from the
+  pinned toolchain.
 
 ---
 
@@ -407,6 +539,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security Hardening**: Corrected TruffleHog scan ranges and refined license regression checks to eliminate false positives in documentation.
 
 ### Fixed
+
 - Corrected field indices for MSH metadata extraction in gRPC and Lifecycle components.
 - Resolved type inference ambiguities in examples caused by recent model refactoring.
 - Fixed numerous Clippy warnings including `collapsible-if`, `field-reassign-with-default`, and `io-other-error`.
@@ -438,6 +571,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Generation**: Extracted `hl7v2-ack`, `hl7v2-faker`, `hl7v2-template`, and `hl7v2-template-values`.
 
 ### Fixed
+
 - Fixed critical infinite loop in streaming parser during partial segment reads.
 - Resolved message boundary detection issues in sequential MLLP streams.
 - Fixed race conditions in E2E tests caused by TCP port collisions.

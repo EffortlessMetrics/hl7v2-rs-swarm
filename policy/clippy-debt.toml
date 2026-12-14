@@ -2,6 +2,13 @@ schema = 1
 
 # Temporary lint exceptions live here as expiring, owned debt receipts.
 #
+# Every receipt must cite a lint that is enabled in the workspace lint surface
+# (or the rustc `dead_code` lint), a path that still exists in the repository,
+# and an ISO expiry date. `cargo run -p xtask -- check-lint-policy` fails on
+# expired receipts, stale paths, unknown lints, and duplicate `lint` + `path`
+# pairs. Intentional, non-cleanup suppressions belong in
+# `policy/clippy-exceptions.toml` instead.
+#
 # [[debt]]
 # lint = "clippy::indexing_slicing"
 # path = "crates/hl7v2-parser/src/table.rs"
@@ -9,198 +16,113 @@ schema = 1
 # reason = "Generated table access; replace with checked table abstraction."
 # expires = "2026-07-01"
 
-[[debt]]
-lint = "workspace-lints-inheritance"
-path = "crates/hl7v2-python/Cargo.toml"
-owner = "EffortlessMetrics"
-reason = "Python binding crate is staged for workspace lint inheritance after PyO3 packaging remains isolated from this policy infrastructure PR."
-expires = "2026-06-30"
-
+# 292 `unwrap` call sites across the server integration tests. Each test is a
+# self-contained fixture, so the risk is confined to test code; the cleanup is
+# a mechanical per-test conversion to `?` with `Result`-returning tests.
 [[debt]]
 lint = "clippy::unwrap_used"
 path = "crates/hl7v2-server/tests"
 owner = "EffortlessMetrics"
-reason = "Pre-existing integration tests use static fixture unwraps; keep server lint inheritance moving while endpoint test cleanup is split out."
-expires = "2026-06-30"
+reason = "292 fixture unwraps across server integration tests; convert test bodies to Result-returning tests so assertions surface fixture failures with context."
+expires = "2027-03-31"
 
+# 378 `expect` sites in the same server test suite; same bounded cleanup as
+# unwrap_used, tracked separately so the two conversions can land independently.
 [[debt]]
 lint = "clippy::expect_used"
 path = "crates/hl7v2-server/tests"
 owner = "EffortlessMetrics"
-reason = "Pre-existing gRPC and BDD tests use static fixture expects; keep server lint inheritance moving while endpoint test cleanup is split out."
-expires = "2026-06-30"
+reason = "378 fixture expects across server integration and gRPC contract tests; convert test bodies to Result-returning tests instead of panic-driven setup."
+expires = "2027-03-31"
 
+# 356 indexing sites in server tests. Fixtures index known response arrays;
+# unchecked indexing is acceptable while the assertions are test-local.
 [[debt]]
 lint = "clippy::indexing_slicing"
 path = "crates/hl7v2-server/tests"
 owner = "EffortlessMetrics"
-reason = "Pre-existing contract tests index known response fixtures; replace with checked helpers after policy lands."
-expires = "2026-06-30"
+reason = "356 fixture indexing sites in server tests; replace with iterator/checked accessors while keeping assertion messages readable."
+expires = "2027-03-31"
 
-[[debt]]
-lint = "clippy::string_slice"
-path = "crates/hl7v2-server/tests"
-owner = "EffortlessMetrics"
-reason = "Pre-existing tests slice known ASCII fixtures; replace with byte-safe helpers after policy lands."
-expires = "2026-06-30"
-
+# 437 unwrap sites in CLI unit, integration, and BDD tests.
 [[debt]]
 lint = "clippy::unwrap_used"
 path = "crates/hl7v2-cli"
 owner = "EffortlessMetrics"
-reason = "Pre-existing CLI tests use static fixture unwraps; cleanup is split from policy infrastructure."
-expires = "2026-06-30"
+reason = "437 fixture unwraps across CLI unit/integration/BDD tests; convert test bodies to Result-returning tests in per-suite changes."
+expires = "2027-03-31"
 
+# 313 expect sites in the same CLI suites.
 [[debt]]
 lint = "clippy::expect_used"
 path = "crates/hl7v2-cli"
 owner = "EffortlessMetrics"
-reason = "Pre-existing CLI tests use static fixture expects; cleanup is split from policy infrastructure."
-expires = "2026-06-30"
+reason = "313 fixture expects across CLI unit/integration/BDD tests; convert test bodies to Result-returning tests in per-suite changes."
+expires = "2027-03-31"
 
+# 321 indexing sites in CLI tests.
 [[debt]]
 lint = "clippy::indexing_slicing"
 path = "crates/hl7v2-cli"
 owner = "EffortlessMetrics"
-reason = "Pre-existing CLI table and test code indexes known fixture rows; replace with checked helpers after policy lands."
-expires = "2026-06-30"
+reason = "321 fixture indexing sites across CLI tests; replace table/row indexing with checked accessors that keep assertion context."
+expires = "2027-03-31"
 
+# 35 sites in CLI timing/table arithmetic. These are mostly `Instant` elapsed
+# math and percentage rendering; narrowing them needs a checked-duration helper
+# rather than per-site rewrites, so the design step is not bounded yet.
 [[debt]]
 lint = "clippy::arithmetic_side_effects"
 path = "crates/hl7v2-cli/src/main.rs"
 owner = "EffortlessMetrics"
-reason = "Pre-existing CLI timing and table-rendering arithmetic needs checked helper cleanup after policy lands."
-expires = "2026-06-30"
+reason = "CLI timing and percentage arithmetic (35 sites) should move behind a checked duration/percentage helper; per-site wrapping would obscure the invariants."
+expires = "2027-06-30"
 
-[[debt]]
-lint = "clippy::allow_attributes"
-path = "crates/hl7v2-cli/src/config.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI config module uses legacy allow attributes for staged config wiring; replace with narrower expectations after policy lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::allow_attributes_without_reason"
-path = "crates/hl7v2-cli/src/config.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI config module uses legacy allow attributes for staged config wiring; replace with narrower expectations after policy lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::exit"
-path = "crates/hl7v2-cli/src/main.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI command error exits should be routed through typed command results after policy lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::unchecked_time_subtraction"
-path = "crates/hl7v2-cli/src/main.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI report timing math needs saturating or checked duration helpers after policy lands."
-expires = "2026-06-30"
-
+# 66 `format!`/`println!` sites. Clippy's suggestion is not MachineApplicable
+# here, so this is a manual sweep across report renderers rather than a fix run.
 [[debt]]
 lint = "clippy::uninlined_format_args"
 path = "crates/hl7v2-cli"
 owner = "EffortlessMetrics"
-reason = "Pre-existing CLI formatting should be modernized after policy infrastructure lands."
-expires = "2026-06-30"
+reason = "66 CLI report-formatting sites need a manual inline-args sweep across report renderers; clippy cannot auto-fix these suggestions."
+expires = "2027-03-31"
 
-[[debt]]
-lint = "clippy::unnecessary_debug_formatting"
-path = "crates/hl7v2-cli/src/main.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI report formatting should be tightened after policy infrastructure lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "dead_code"
-path = "crates/hl7v2-cli/src/config.rs"
-owner = "EffortlessMetrics"
-reason = "Configuration loading exists ahead of full CLI config wiring; integration cleanup is split from policy infrastructure."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "dead_code"
-path = "crates/hl7v2-cli/src/monitor.rs"
-owner = "EffortlessMetrics"
-reason = "Metric lookup helper is retained for CLI reporting expansion but is not wired yet."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "dead_code"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "gRPC service state is retained for runtime parity and future streaming support."
-expires = "2026-06-30"
-
+# Generated tonic/prost bindings; the suppression is on the `proto` module and
+# disappears when the generated-code lane regenerates with documented allows.
 [[debt]]
 lint = "missing_docs"
 path = "crates/hl7v2-server/src/grpc.rs"
 owner = "EffortlessMetrics"
-reason = "Protobuf module bindings are generated by tonic/prost; generated API documentation cleanup is split from policy infrastructure."
-expires = "2026-06-30"
+reason = "tonic/prost generated `proto` module has no per-item docs; resolve by moving generated code into a dedicated generated-code lane with a documented allow, not by hand-writing docs over generated items."
+expires = "2027-06-30"
 
 [[debt]]
 lint = "clippy::allow_attributes"
 path = "crates/hl7v2-server/src/grpc.rs"
 owner = "EffortlessMetrics"
-reason = "Generated tonic/prost code contains upstream lint attributes; generated-code policy needs a dedicated follow-up."
-expires = "2026-06-30"
+reason = "tonic/prost generated code emits bare `#[allow]` attributes; fix requires generated-code lint provenance, not edits to generated items."
+expires = "2027-06-30"
 
 [[debt]]
 lint = "clippy::allow_attributes_without_reason"
 path = "crates/hl7v2-server/src/grpc.rs"
 owner = "EffortlessMetrics"
-reason = "Generated tonic/prost code contains upstream lint attributes; generated-code policy needs a dedicated follow-up."
-expires = "2026-06-30"
+reason = "tonic/prost generated code emits reasoned-less `#[allow]` attributes; same generated-code lane fix as allow_attributes."
+expires = "2027-06-30"
 
-[[debt]]
-lint = "clippy::cast_possible_truncation"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing gRPC summary and enum conversions need bounded conversion helpers after policy lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::cast_possible_wrap"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing gRPC summary and enum conversions need bounded conversion helpers after policy lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::manual_let_else"
-path = "crates/hl7v2-server/src/middleware.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing auth middleware style cleanup is split from policy infrastructure."
-expires = "2026-06-30"
-
+# 21 public server `Result`-returning items still need `# Errors` sections. This
+# is a documentation pass over the public API, not a behavior change.
 [[debt]]
 lint = "clippy::missing_errors_doc"
 path = "crates/hl7v2-server/src"
 owner = "EffortlessMetrics"
-reason = "Pre-existing public server Result docs should be filled in after policy infrastructure lands."
-expires = "2026-06-30"
+reason = "21 public server functions returning Result need `# Errors` sections; requires a steady public-API docs pass so each section names the concrete failure modes."
+expires = "2027-03-31"
 
-[[debt]]
-lint = "clippy::missing_panics_doc"
-path = "crates/hl7v2-server/src"
-owner = "EffortlessMetrics"
-reason = "Pre-existing server startup invariants and route construction panics need explicit docs or fallible APIs after policy lands."
-expires = "2026-06-30"
-
+# 32 formatting sites in server sources; same manual sweep as the CLI.
 [[debt]]
 lint = "clippy::uninlined_format_args"
 path = "crates/hl7v2-server/src"
 owner = "EffortlessMetrics"
-reason = "Pre-existing server formatting should be modernized after policy infrastructure lands."
-expires = "2026-06-30"
-
-[[debt]]
-lint = "clippy::error_impl_error"
-path = "crates/hl7v2-server/src/lib.rs"
-owner = "EffortlessMetrics"
-reason = "Public server API intentionally exposes Error as the crate result error type; revisit naming before publication."
-expires = "2026-06-30"
+reason = "32 server formatting sites need a manual inline-args sweep; clippy cannot auto-fix these suggestions."
+expires = "2027-03-31"

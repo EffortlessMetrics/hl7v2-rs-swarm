@@ -31,13 +31,7 @@ impl PerformanceMonitor {
     }
 
     /// Get a specific metric
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "retained for report expansion; debt is tracked in policy/clippy-debt.toml"
-        )
-    )]
+    #[cfg(test)]
     pub fn get_metric(&self, name: &str) -> Option<std::time::Duration> {
         self.metrics.get(name).copied()
     }

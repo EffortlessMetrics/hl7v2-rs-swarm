@@ -1,6 +1,6 @@
 #![cfg(feature = "stream")]
 
-use hl7v2::{Event, StreamParser};
+use hl7v2::{Event, StreamError, StreamParser, StreamParserBuilder};
 use std::error::Error;
 use std::io::{BufReader, Cursor, Read};
 
@@ -91,13 +91,133 @@ fn stream_parser_reports_message_size_limit() -> Result<(), Box<dyn Error>> {
             Ok(Some(_event)) => {}
             Ok(None) => break,
             Err(err) => {
-                saw_size_error = matches!(err, hl7v2::Error::InvalidFieldFormat { .. });
+                saw_size_error =
+                    matches!(err, hl7v2::Error::MessageTooLarge { actual: 81, max: 4 });
                 break;
             }
         }
     }
 
     require(saw_size_error, "expected message size error")?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn async_stream_parser_emits_events_with_bounded_channel() -> Result<(), Box<dyn Error>> {
+    let hl7 =
+        b"MSH|^~\\&|SEND|FAC|RECV|FAC|202605070101||ADT^A01|CTRL|P|2.5\rPID|1||123||Doe^John\r";
+    let mut parser = StreamParserBuilder::new()
+        .buffer_size(2)
+        .build_async(hl7.to_vec());
+
+    let mut events = Vec::new();
+    while let Some(item) = parser.next().await {
+        events.push(item?);
+    }
+
+    require(
+        matches!(events.first(), Some(Event::StartMessage { .. })),
+        "expected first event to be StartMessage",
+    )?;
+    require(
+        events
+            .iter()
+            .any(|event| matches!(event, Event::Segment { id } if id == b"PID")),
+        "expected PID segment event",
+    )?;
+    require(
+        events.iter().any(
+            |event| matches!(event, Event::Field { raw, .. } if raw.as_slice() == b"Doe^John"),
+        ),
+        "expected patient name field event",
+    )?;
+    require(
+        matches!(events.last(), Some(Event::EndMessage)),
+        "expected last event to be EndMessage",
+    )?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn async_stream_parser_zero_buffer_size_is_clamped() -> Result<(), Box<dyn Error>> {
+    // A zero buffer size is clamped to 1, so it must yield the exact same
+    // event sequence as buffer_size(1). Without the clamp, channel(0)
+    // construction fails and this test errors instead of passing.
+    let hl7 =
+        b"MSH|^~\\&|SEND|FAC|RECV|FAC|202605070101||ADT^A01|CTRL|P|2.5\rPID|1||123||Doe^John\r";
+
+    async fn collect(buffer_size: usize, hl7: &[u8]) -> Result<Vec<Event>, StreamError> {
+        let mut parser = StreamParserBuilder::new()
+            .buffer_size(buffer_size)
+            .build_async(hl7.to_vec());
+        let mut events = Vec::new();
+        while let Some(item) = parser.next().await {
+            events.push(item?);
+        }
+        Ok(events)
+    }
+
+    let unclamped = collect(1, hl7).await?;
+    let clamped = collect(0, hl7).await?;
+
+    require(!unclamped.is_empty(), "expected events for buffer_size(1)")?;
+    require(
+        clamped == unclamped,
+        "buffer_size(0) must behave as buffer_size(1)",
+    )?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn async_stream_parser_reports_message_too_large() -> Result<(), Box<dyn Error>> {
+    let hl7 =
+        b"MSH|^~\\&|SEND|FAC|RECV|FAC|202605070101||ADT^A01|CTRL|P|2.5\rPID|1||123||Doe^John\r";
+    let mut parser = StreamParserBuilder::new()
+        .buffer_size(100)
+        .max_message_size(4)
+        .build_async(hl7.to_vec());
+
+    let mut errors = Vec::new();
+    while let Some(item) = parser.next().await {
+        if let Err(err) = item {
+            errors.push(err);
+        }
+    }
+
+    require(errors.len() == 1, "expected exactly one error")?;
+    require(
+        matches!(
+            errors.first(),
+            Some(StreamError::MessageTooLarge { actual: 81, max: 4 })
+        ),
+        "expected MessageTooLarge error",
+    )?;
+
+    Ok(())
+}
+
+#[tokio::test]
+async fn async_stream_parser_reports_unterminated_segment_too_large() -> Result<(), Box<dyn Error>>
+{
+    let mut parser = StreamParserBuilder::new()
+        .max_message_size(4)
+        .build_async(b"PID|1||1234567890".to_vec());
+
+    let item = parser.next().await;
+    require(
+        matches!(
+            item,
+            Some(Err(StreamError::MessageTooLarge { actual: 17, max: 4 }))
+        ),
+        "expected MessageTooLarge for unterminated segment",
+    )?;
+    require(
+        parser.next().await.is_none(),
+        "expected stream to end after error",
+    )?;
 
     Ok(())
 }

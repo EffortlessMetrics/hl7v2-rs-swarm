@@ -6,12 +6,16 @@ services:
       context: ../..
       dockerfile: infrastructure/docker/Dockerfile
     image: hl7v2-server:local
+    # Must exceed HL7V2_SHUTDOWN_TIMEOUT_SECS (default 25s) so the bounded
+    # drain can finish before Docker sends SIGKILL (default stop timeout is 10s).
+    stop_grace_period: 40s
     ports:
       - "8080:8080"
     environment:
       BIND_ADDRESS: "0.0.0.0:8080"
       HL7V2_CONFIG: "/etc/hl7v2/server.toml"
       HL7V2_API_KEY: "${HL7V2_API_KEY:-dev-secret}"
+      HL7V2_SHUTDOWN_TIMEOUT_SECS: "25"
       HL7V2_PROFILE_PATHS: "/var/lib/hl7v2/profiles/generic.yaml"
       RUST_LOG: "hl7v2_server=info,tower_http=warn"
       RUST_LOG_FORMAT: "json"

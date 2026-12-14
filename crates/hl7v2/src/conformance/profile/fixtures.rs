@@ -10,6 +10,7 @@ use super::{
     ProfileTestCaseReport, ProfileTestReport, validate,
 };
 
+/// Run .hl7 fixtures under the valid/ and invalid/ subdirectories against a profile and return a per-case test report.
 pub fn run_profile_fixture_tests(
     profile_path: impl AsRef<Path>,
     fixtures: impl AsRef<Path>,

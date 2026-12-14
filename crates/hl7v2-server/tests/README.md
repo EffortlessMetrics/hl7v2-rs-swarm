@@ -85,6 +85,46 @@ Tests for the `/hl7/validate` endpoint:
 - Returns JSON content type
 - Contains validation results structure
 
+#### `grpc_contract_tests.rs` (67 tests)
+
+Contract tests for the `hl7v2.v1.HL7Service` implementation. Most tests call
+`Hl7ServiceImpl` trait methods directly to pin protobuf field semantics for
+Parse, Validate, ValidateRedacted, ProfileLint/Explain/Test, evidence bundle
+create/replay, corpus summarize/fingerprint/diff, GenerateAck, Normalize, and
+HealthCheck. Four tests use a real loopback transport
+(`serve_grpc_with_listener` plus `Hl7ServiceClient::connect`) for health,
+max-message-size, and API-key behavior.
+
+#### `grpc_transport_qualification.rs` (18 tests)
+
+Transport-level qualification over a real loopback socket. Every test starts a
+gRPC server on an ephemeral port, connects the generated client, and asserts
+protocol-level behavior rather than only trait return values:
+
+**Representative workflows**:
+- Parse returns protobuf delimiters, MSH-9/PID-5 component values, and metadata
+- Validate returns report content for passing and failing profiles
+- GenerateAck preserves ACK code and control id, and parses back to MSH/MSA
+- CorpusSummarize returns file/message/segment/message-type counts
+
+**Authentication and malformed requests**:
+- A wrong `x-api-key` metadata value is rejected with `Unauthenticated`
+- HealthCheck also requires the API key when one is configured
+- Undecodable protobuf returns `Internal` without echoing payload bytes
+- An unknown method returns `Unimplemented`
+- Invalid profile YAML returns `InvalidArgument` with a safe message
+- Empty messages return the documented Parse response or `InvalidArgument`
+- A missing evidence bundle id returns `NotFound`
+
+**Limits, readiness, streaming, and parity**:
+- `max_body_size` caps responses as well as requests (server-side encode limit)
+- More concurrent requests than the compiled-in cap are backpressured, not dropped
+- Compiled-in limits stay pinned at 100 concurrent requests, 100 streams per
+  connection, and a 30-second timeout
+- HealthCheck reports `NotServing` when configured readiness checks fail
+- ParseStream delivers messages in order and tolerates early client drop
+- Parse/Validate results match between the library, HTTP router, and gRPC client
+
 #### `error_handling_test.rs` (9 tests)
 
 Cross-cutting error handling tests:
@@ -330,7 +370,7 @@ Track test execution metrics:
 Planned test additions:
 - [ ] Concurrency limit testing (503 responses)
 - [x] Authentication middleware tests (deterministic keys via shared `uselesskey` fixtures)
-- [ ] Rate limiting behavior tests
+- [x] Rate limiting behavior tests (`rate_limit_test.rs`: burst/429, gRPC `RESOURCE_EXHAUSTED`, refill, key independence, bounded table, proxy-trust)
 - [ ] WebSocket support tests (if added)
 - [ ] MLLP framing tests
 - [ ] Performance/load tests
@@ -341,7 +381,8 @@ Planned test additions:
 
 - [OpenAPI Specification](../../../api/openapi/hl7v2-api-v1.yaml) - API contract
 - [Example Profiles](../../../examples/profiles/) - Sample conformance profiles
-- [ADR-006](../../../docs/adr/0012-rate-limiting-and-backpressure.md) - Rate limiting strategy
+- [ADR-016](../../../docs/adr/0016-per-client-rate-limiting.md) - Per-client rate limiting
+- [ADR-012](../../../docs/adr/0012-rate-limiting-and-backpressure.md) - Rate limiting strategy
 - [Server Documentation](../README.md) - Server configuration and deployment
 
 ## License

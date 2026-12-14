@@ -26,7 +26,7 @@ evidence = ["job logs"]
 allowed_triggers = ["pull_request", "push", "merge_group"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # standard_tests — Stage 2 integration, BDD, limited property tests
@@ -50,7 +50,7 @@ evidence = ["job logs"]
 allowed_triggers = ["pull_request", "push", "merge_group"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # msrv_smoke — Stage 2 MSRV compile check on every PR
@@ -72,9 +72,8 @@ failure_mode = "MSRV regression reaches main undetected."
 proof_obligation = "Run cargo check --workspace --all-features on Rust 1.95."
 evidence = ["job logs"]
 allowed_triggers = ["pull_request", "push", "merge_group"]
-duplicate_of = ["fast_checks"]
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # matrix_tests — Stage 2 multi-OS / multi-toolchain (label/main only)
@@ -101,7 +100,7 @@ allowed_triggers = ["push", "merge_group", "workflow_dispatch", "pull_request:la
 labels = ["platform-matrix", "full-ci", "release-check"]
 duplicate_of = ["fast_checks", "standard_tests", "msrv_smoke"]
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # extended_property_tests — Stage 3 full property tests (main/label only)
@@ -126,7 +125,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled"]
 labels = ["property-tests", "full-ci"]
 duplicate_of = ["standard_tests"]
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # benchmarks — Stage 3 performance tracking (main/label only)
@@ -151,7 +150,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled"]
 labels = ["benchmarks", "full-ci"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # ci_success — Summary aggregation job
@@ -175,7 +174,7 @@ evidence = ["job summary"]
 allowed_triggers = ["pull_request", "push", "merge_group"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # swarm_rust_small_* — Swarm routed Rust gate
@@ -199,7 +198,7 @@ evidence = ["job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = []
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_cpx42"
@@ -220,7 +219,7 @@ evidence = ["job logs", "job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = ["fast_checks", "standard_tests", "msrv_smoke"]
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_cx53"
@@ -241,7 +240,7 @@ evidence = ["job logs", "job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = ["fast_checks", "standard_tests", "msrv_smoke"]
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_cx43"
@@ -262,7 +261,7 @@ evidence = ["job logs", "job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = ["fast_checks", "standard_tests", "msrv_smoke"]
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_github"
@@ -283,7 +282,7 @@ evidence = ["job logs", "job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = ["fast_checks", "standard_tests", "msrv_smoke"]
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_docs_gate"
@@ -304,7 +303,7 @@ evidence = ["job logs"]
 allowed_triggers = ["pull_request"]
 duplicate_of = []
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 [[lane]]
 id = "swarm_rust_small_result"
@@ -325,7 +324,7 @@ evidence = ["job summary"]
 allowed_triggers = ["pull_request", "push:main", "merge_group", "workflow_dispatch"]
 duplicate_of = []
 review_after = "2026-06-30"
-expires = "2026-11-30"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # ripr_static_exposure -- advisory static mutation-exposure lane
@@ -349,7 +348,7 @@ evidence = ["ripr-pr-evidence artifact", "job summary"]
 allowed_triggers = ["pull_request", "workflow_dispatch"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # coverage — Execution surface evidence (main/label only)
@@ -374,7 +373,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled"]
 labels = ["coverage", "full-ci"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # targeted_mutation -- Routed runtime mutation lane
@@ -399,7 +398,7 @@ allowed_triggers = ["pull_request", "workflow_dispatch"]
 labels = ["mutation", "full-ci", "release-check"]
 duplicate_of = ["ripr_static_exposure", "nightly"]
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # security — Dependency audit (main/label only)
@@ -424,7 +423,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled", "s
 labels = ["security-audit", "full-ci", "release-check"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # python_wheels — PyO3/maturin wheel build (Python risk/label/main)
@@ -449,7 +448,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled"]
 labels = ["python", "full-ci"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # nightly — Nightly toolchain and broader validation
@@ -473,7 +472,7 @@ evidence = ["job logs"]
 allowed_triggers = ["push:main", "schedule", "workflow_dispatch"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # contracts — API and evidence artifact schema validation
@@ -498,7 +497,7 @@ allowed_triggers = ["push:main", "workflow_dispatch", "pull_request:labeled"]
 labels = ["api-contract", "full-ci"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # publish — Crates.io publish workflow (release only)
@@ -523,7 +522,7 @@ allowed_triggers = ["push:release/**", "workflow_dispatch", "pull_request:labele
 labels = ["release-check"]
 duplicate_of = []
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"
 
 # ---------------------------------------------------------------------------
 # release_readiness -- Rust 1.95 / 1.5.0 release-readiness proof
@@ -553,4 +552,4 @@ duplicate_of = [
   "publish",
 ]
 review_after = "2026-06-09"
-expires = "2026-11-09"
+expires = "2027-06-30"

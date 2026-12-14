@@ -46,6 +46,7 @@ const PARTIAL_PARSE_MESSAGE: &str =
 fn test_router(policy: AckPolicyConfig, api_key: Option<&str>) -> axum::Router {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: api_key.map(str::to_string),

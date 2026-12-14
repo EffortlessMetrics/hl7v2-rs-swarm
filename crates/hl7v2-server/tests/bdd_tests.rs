@@ -5,7 +5,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::string_slice,
     reason = "legacy BDD tests use static fixtures; cleanup is tracked in policy/clippy-debt.toml"
 )]
 
@@ -57,6 +56,7 @@ impl ServerWorld {
     fn create_router(&self) -> Router {
         let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
         let state = Arc::new(hl7v2_server::server::AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: self.api_key.clone(),
@@ -269,7 +269,7 @@ fn then_response_contains(world: &mut ServerWorld, expected: String) {
         body.contains(&expected),
         "Response body should contain '{}', got: {}",
         expected,
-        if body.len() > 200 { &body[..200] } else { body }
+        body.get(..200).unwrap_or(body)
     );
 }
 

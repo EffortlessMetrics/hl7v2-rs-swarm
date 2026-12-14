@@ -32,17 +32,12 @@
 //! ```
 
 #![expect(
-    clippy::cast_possible_truncation,
-    clippy::cast_possible_wrap,
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::manual_let_else,
     clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
     clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
     clippy::uninlined_format_args,
-    clippy::unwrap_used,
     reason = "pre-existing server runtime lint debt is tracked in policy/clippy-debt.toml"
 )]
 
@@ -54,6 +49,7 @@ pub mod handlers;
 pub mod metrics;
 pub mod middleware;
 pub mod models;
+pub mod rate_limit;
 pub mod redaction;
 pub mod routes;
 pub mod server;
@@ -64,8 +60,12 @@ pub(crate) const PROFILE_LOAD_SAFE_MESSAGE: &str =
 pub use models::{
     AckPolicyAcceptOn, AckPolicyConfig, AckPolicyMode, AckPolicyRejectCondition, QuarantineConfig,
 };
-pub use routes::build_router;
-pub use server::{AppState, CorsAllowedOrigins, Server, ServerBuilder, ServerConfig};
+pub use rate_limit::{ClientKey, RateLimitConfig, RateLimitDecision, RateLimiter};
+pub use routes::{build_router, build_router_with_rate_limit};
+pub use server::{
+    AppState, CorsAllowedOrigins, DrainState, Server, ServerBuilder, ServerConfig, shutdown_signal,
+    with_drain,
+};
 
 /// Server error types
 #[derive(Debug, thiserror::Error)]

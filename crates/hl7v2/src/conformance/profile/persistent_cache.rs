@@ -1,9 +1,11 @@
-//! Persistent profile cache with PostgreSQL backend.
+//! Profile cache with an in-memory L1 LRU tier.
+//!
+//! A PostgreSQL L2 tier is not implemented; `get` only consults L1.
 
-#![expect(
+#![allow(
     clippy::missing_panics_doc,
     clippy::unwrap_used,
-    reason = "Pre-existing persistent cache capacity and fixture unwraps moved from hl7v2-prof; cleanup is separate from this behavior-preserving module collapse."
+    reason = "Test fixtures in this module use unwrap; production capacity handling is panic-free."
 )]
 
 use super::{Profile, ProfileLoadError};
@@ -20,12 +22,11 @@ pub struct PersistentProfileCache {
 }
 
 impl PersistentProfileCache {
-    /// Create a new persistent cache
+    /// Create a new cache. A `capacity` of 0 is clamped to 1.
     pub fn new(capacity: usize) -> Self {
+        let capacity = NonZeroUsize::new(capacity.max(1)).unwrap_or(NonZeroUsize::MIN);
         Self {
-            l1_cache: Arc::new(RwLock::new(LruCache::new(
-                NonZeroUsize::new(capacity).unwrap(),
-            ))),
+            l1_cache: Arc::new(RwLock::new(LruCache::new(capacity))),
         }
     }
 
@@ -56,6 +57,14 @@ impl PersistentProfileCache {
 mod tests {
     use super::Profile;
     use super::*;
+
+    #[tokio::test]
+    async fn test_cache_zero_capacity_is_clamped() {
+        let cache = PersistentProfileCache::new(0);
+        let profile = Profile::default();
+        cache.put("test".to_string(), profile).await.unwrap();
+        assert!(cache.get("test").await.is_some());
+    }
 
     #[tokio::test]
     async fn test_cache_hit_miss() {

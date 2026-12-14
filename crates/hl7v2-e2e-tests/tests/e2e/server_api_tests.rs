@@ -31,6 +31,7 @@ use std::time::Instant;
 fn create_test_router() -> axum::Router {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,
@@ -899,6 +900,8 @@ mod server_integration {
             bundle_output_root: None,
             ack_policy: Default::default(),
             quarantine: Default::default(),
+            rate_limit: Default::default(),
+            shutdown_timeout: hl7v2_server::server::DEFAULT_SHUTDOWN_TIMEOUT,
         };
 
         // Build server

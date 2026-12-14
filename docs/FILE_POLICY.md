@@ -14,9 +14,11 @@ a Rust workspace:
 
 ```text
 *.rs                    Rust source
-Cargo.toml, Cargo.lock  Cargo manifests and lockfile
+Cargo.toml, Cargo.lock  Cargo manifests and lockfile (root only;
+                        member Cargo.toml files also exempt)
 *.md                    Markdown documentation
-LICENSE, NOTICE         license files
+LICENSE, NOTICE         license files, matched by file name in any directory
+.envrc                  direnv hook, repository root only
 .gitignore              git metadata
 .gitattributes          git metadata
 ```

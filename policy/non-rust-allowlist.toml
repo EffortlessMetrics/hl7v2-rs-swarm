@@ -414,7 +414,7 @@ owner = "release"
 surface = "tests"
 classification = "test"
 reason = "Stdlib Python smoke harness verifies public crates.io install-back and first-use Rust, CLI, and server workflows."
-covered_by = ["python tests/public_crates_smoke/smoke.py --version 1.5.0"]
+covered_by = ["python tests/public_crates_smoke/smoke.py --version 2.0.0"]
 
 # ---------------------------------------------------------------------------
 # Governance receipts (docs/ subtree)

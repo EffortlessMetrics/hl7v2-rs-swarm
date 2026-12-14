@@ -1,4 +1,4 @@
-name: Rust 1.95 / 1.5.0 Release Readiness
+name: Rust 1.95 / 2.0.0 Release Readiness
 
 on:
   workflow_dispatch:
@@ -106,7 +106,7 @@ jobs:
             echo "- Internal Rust binding crate: hl7v2-python"
             echo "- Primary Rust product graph: hl7v2, hl7v2-server, hl7v2-cli"
             echo "- Binding backend graph: hl7v2-python"
-            echo "- Selected v1.5.0 crates.io graph: hl7v2, hl7v2-python, hl7v2-server, hl7v2-cli"
+            echo "- Selected 2.0.0 crates.io graph: hl7v2, hl7v2-server, hl7v2-cli (primary Rust product graph; hl7v2-python is binding backend infrastructure)"
             echo "- hl7v2-python remains binding backend infrastructure, not the recommended Rust API"
             echo "- No TestPyPI/PyPI success is claimed by this Rust readiness workflow"
           } >> "$GITHUB_STEP_SUMMARY"

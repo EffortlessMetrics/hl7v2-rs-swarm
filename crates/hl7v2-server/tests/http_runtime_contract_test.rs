@@ -30,6 +30,7 @@ segments:
 fn test_router(api_key: Option<&str>, cors_allowed_origins: CorsAllowedOrigins) -> axum::Router {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: api_key.map(str::to_string),
@@ -67,7 +68,7 @@ async fn post_json(app: axum::Router, uri: &str, body: Value) -> (StatusCode, Va
 
 fn assert_ack_message_type(ack: &str) {
     let message_type = ack.split('\r').next().unwrap().split('|').nth(8).unwrap();
-    assert_eq!(message_type, "ACK^ADT");
+    assert_eq!(message_type, "ACK^A01^ACK");
 }
 
 #[tokio::test]
@@ -89,7 +90,7 @@ async fn test_http_ack_maps_codes_and_preserves_control_id() {
         let ack = body["ack_message"].as_str().unwrap();
         assert!(ack.contains(&format!("MSA|{}|CTRL123", code)));
         assert_ack_message_type(ack);
-        assert_eq!(body["metadata"]["message_type"], "ACK^ADT");
+        assert_eq!(body["metadata"]["message_type"], "ACK^A01^ACK");
     }
 }
 
@@ -110,7 +111,7 @@ async fn test_http_ack_accepts_mllp_input_and_can_frame_response() {
 
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["ack_code"], "AA");
-    assert_eq!(body["metadata"]["message_type"], "ACK^ADT");
+    assert_eq!(body["metadata"]["message_type"], "ACK^A01^ACK");
 
     let ack = body["ack_message"].as_str().unwrap();
     let framed = ack.as_bytes();

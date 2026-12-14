@@ -3,6 +3,7 @@ use regex::Regex;
 
 use super::*;
 
+/// Validate a message against a profile and return all conformance issues found (empty if valid).
 pub fn validate(msg: &Message, profile: &Profile) -> Vec<Issue> {
     let mut issues = Vec::new();
 
@@ -950,13 +951,15 @@ fn validate_hl7_table(msg: &Message, table: &HL7Table, profile: &Profile, issues
     }
 }
 
-/// Parse a temporal tolerance string such as `30s`, `5m`, `2h`, or `1d` into a
-/// [`chrono::Duration`].
+/// Parse a temporal tolerance string such as `30s`, `5m`, `2h`, `1d`, or `1y`
+/// into a [`chrono::Duration`].
 ///
 /// The accepted grammar is a non-negative integer followed by a single-character
-/// unit suffix (`s`econds, `m`inutes, `h`ours, `d`ays). Returns `None` for
-/// empty, negative, non-numeric, unknown-unit, or overflowing values so callers
-/// can decide how to treat a malformed value.
+/// unit suffix (`s`econds, `m`inutes, `h`ours, `d`ays, `y`ears). A `y`ear is
+/// approximated as 365 days because a [`chrono::Duration`] carries no calendar
+/// and a year-accurate window is not required for profile age/ordering rules.
+/// Returns `None` for empty, negative, non-numeric, unknown-unit, or overflowing
+/// values so callers can decide how to treat a malformed value.
 pub(super) fn parse_tolerance(raw: &str) -> Option<chrono::Duration> {
     // Split off the final *character* (not byte) so a multi-byte unit such as
     // "5€" cannot land mid-codepoint and panic in a byte-indexed split.
@@ -971,6 +974,10 @@ pub(super) fn parse_tolerance(raw: &str) -> Option<chrono::Duration> {
         'm' => chrono::Duration::try_minutes(amount),
         'h' => chrono::Duration::try_hours(amount),
         'd' => chrono::Duration::try_days(amount),
+        // 365-day year: see the approximation note on this function. Saturating
+        // multiply keeps absurd magnitudes on the `None` path instead of
+        // wrapping into a small positive duration.
+        'y' => chrono::Duration::try_days(amount.saturating_mul(365)),
         _ => None,
     }
 }

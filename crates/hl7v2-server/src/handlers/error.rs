@@ -89,6 +89,14 @@ impl AppError {
 
 impl IntoResponse for AppError {
     fn into_response(self) -> Response {
+        // Internal and output-root details may embed OS or library error text;
+        // log them server-side and return only static text to clients.
+        let error_detail = match &self {
+            AppError::Internal(msg)
+            | AppError::BundleOutputNotReady(msg)
+            | AppError::QuarantineOutputNotReady(msg) => Some(msg.clone()),
+            _ => None,
+        };
         let (status, code, message, safe_detail, location, next_action) = match self {
             AppError::Parse(msg) => (
                 StatusCode::BAD_REQUEST,
@@ -132,10 +140,10 @@ impl IntoResponse for AppError {
                 Some("bundle_output_root"),
                 "Configure the server bundle output root and verify readiness before retrying.",
             ),
-            AppError::BundleOutputNotReady(msg) => (
+            AppError::BundleOutputNotReady(_msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "BUNDLE_OUTPUT_NOT_READY",
-                msg,
+                "bundle output root is not writable or available".to_string(),
                 "The configured bundle output root is not currently writable or available.",
                 Some("bundle_output_root"),
                 "Check server filesystem permissions and readiness before retrying.",
@@ -172,10 +180,10 @@ impl IntoResponse for AppError {
                 Some("quarantine.path"),
                 "Configure the quarantine output path or disable quarantine output before retrying.",
             ),
-            AppError::QuarantineOutputNotReady(msg) => (
+            AppError::QuarantineOutputNotReady(_msg) => (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "QUARANTINE_OUTPUT_NOT_READY",
-                msg,
+                "quarantine output root is not writable or available".to_string(),
                 "The configured quarantine output root is not currently writable or available.",
                 Some("quarantine.path"),
                 "Check server filesystem permissions and readiness before retrying.",
@@ -196,10 +204,10 @@ impl IntoResponse for AppError {
                 Some("quarantine"),
                 "Retry the request or inspect the existing quarantine output before sharing evidence.",
             ),
-            AppError::Internal(msg) => (
+            AppError::Internal(_msg) => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "INTERNAL_ERROR",
-                msg,
+                "internal server error".to_string(),
                 "The server hit an internal failure. Raw request payloads are not included in this response.",
                 None,
                 "Check server logs and readiness, then retry with the same request only if disclosure policy allows.",
@@ -211,6 +219,7 @@ impl IntoResponse for AppError {
             event = audit::EVENT_ERROR,
             status = status.as_u16(),
             error_code = code,
+            error_detail = error_detail.as_deref().unwrap_or_default(),
             "request failed"
         );
 

@@ -8,9 +8,8 @@ suppression_style = "expect-with-reason"
 blanket_categories = false
 
 [rollout]
-required_inheriting_packages = ["hl7v2", "hl7v2-server", "hl7v2-cli", "xtask"]
+required_inheriting_packages = ["hl7v2", "hl7v2-server", "hl7v2-cli", "hl7v2-python", "xtask"]
 staged_inheriting_packages = [
-    "hl7v2-python",
     "hl7v2-e2e-tests",
     "hl7v2-test-utils",
     "hl7v2-bench",

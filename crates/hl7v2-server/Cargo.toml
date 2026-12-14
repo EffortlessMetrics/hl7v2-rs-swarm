@@ -14,7 +14,7 @@ categories.workspace = true
 
 [dependencies]
 # Local crates
-hl7v2 = { version = "1.5.0", path = "../hl7v2", features = [
+hl7v2 = { version = "2.0.0", path = "../hl7v2", features = [
     "profile",
     "ack",
     "normalize",
@@ -45,8 +45,8 @@ serde_yaml = { workspace = true }
 # Additional dependencies
 http = "1.0"
 hyper = "1.0"
-utoipa-swagger-ui = { version = "9.0", features = ["axum"] }
-utoipa = { version = "5.4", features = ["yaml"] }
+utoipa-swagger-ui = { version = "10.0", features = ["axum"] }
+utoipa = { version = "6.0", features = ["yaml"] }
 subtle = "2.6.1"
 tonic = { workspace = true }
 prost = { workspace = true }
@@ -56,6 +56,7 @@ tokio-stream = { version = "0.1.18", features = ["net"] }
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
+bytes = { workspace = true }
 cucumber = "0.22.1"
 serde_json = { workspace = true }
 hl7v2-test-utils = { path = "../hl7v2-test-utils" }

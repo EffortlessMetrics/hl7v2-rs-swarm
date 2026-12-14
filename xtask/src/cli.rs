@@ -11,9 +11,20 @@ pub(crate) struct Cli {
     pub(crate) command: Commands,
 }
 
+/// Single gate lane selected with `gate --only`.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum GateOnly {
+    /// Formatting only
+    Fmt,
+    /// Clippy only
+    Clippy,
+    /// Test compilation only
+    Test,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
-    /// Run all checks (format, lint, test)
+    /// Run all checks (format, lint, test compilation, feature matrix; CI runs the tests)
     Gate {
         /// Run in check mode (no mutation, strict CI parity)
         #[arg(long)]
@@ -22,9 +33,11 @@ pub(crate) enum Commands {
         #[arg(long)]
         changed: bool,
         /// Run only specific check (fmt, clippy, test)
-        #[arg(long)]
-        only: Option<String>,
+        #[arg(long, value_enum)]
+        only: Option<GateOnly>,
     },
+    /// Check hl7v2 feature combinations compile and test-compile
+    CheckFeatures,
     /// Fix formatting and common clippy issues
     LintFix,
     /// Setup development environment (git hooks, etc.)
@@ -211,6 +224,33 @@ pub(crate) enum Commands {
     CheckSidecarGuide,
     /// Verify deployment examples avoid floating image tags
     CheckDeploymentProvenance,
+    /// Record a local Docker image digest receipt and verify manifest pinning
+    RecordImageDigest {
+        /// Local image reference, for example hl7v2:2.0.0-local
+        #[arg(long)]
+        image: String,
+        /// Receipt output path
+        #[arg(long, default_value = "target/deployment/image-digest.json")]
+        out: String,
+        /// Rendered manifest that must already be digest pinned to this image
+        #[arg(long)]
+        manifest: Option<String>,
+    },
+    /// Render the deployment manifest with a digest-pinned image reference
+    RenderDigestDeployment {
+        /// Source deployment manifest
+        #[arg(long, default_value = "infrastructure/k8s/deployment.yaml")]
+        source: String,
+        /// Image digest receipt written by `record-image-digest`
+        #[arg(long, default_value = "target/deployment/image-digest.json")]
+        receipt: String,
+        /// Registry repository used for the pinned reference
+        #[arg(long)]
+        repository: String,
+        /// Rendered manifest output path
+        #[arg(long, default_value = "target/deployment/deployment.digest.yaml")]
+        out: String,
+    },
     /// Run fixture-backed safe-error and PHI parity acceptance checks
     CheckSafeErrorPhiParity {
         /// Also run Python local-wheel smoke checks when hl7v2 is installed

@@ -24,6 +24,7 @@ struct MalformedMessageFixture {
 
 #[derive(Debug, serde::Deserialize)]
 struct InvalidProfileFixture {
+    #[cfg(feature = "profile")]
     yaml: String,
     forbidden: Vec<String>,
 }
@@ -87,6 +88,7 @@ fn parse_error_does_not_echo_manifest_phi_sentinels() -> TestResult {
 }
 
 #[test]
+#[cfg(feature = "profile")]
 fn profile_lint_error_does_not_echo_manifest_profile_sentinels() -> TestResult {
     let fixture = fixture()?;
     let report = hl7v2::lint_profile_yaml(&fixture.invalid_profile.yaml);

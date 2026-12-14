@@ -378,16 +378,16 @@ cross_field_rules:
 # Temporal Rules
 temporal_rules:
   - id: "collection-not-future"
-    description: "Specimen collection time cannot be in the future"
-    before: "NOW"
-    after: "OBR.7"
+    description: "Specimen collection time cannot be after the message was sent"
+    before: "OBR.7"
+    after: "MSH.7"  # Message Date/Time (deterministic; not wall-clock NOW)
     allow_equal: true
     tolerance: "1h"  # Allow 1 hour clock skew
 
   - id: "result-time-reasonable"
-    description: "Result time should be recent (within 1 year)"
-    before: "NOW"
-    after: "OBR.22"
+    description: "Result time should be within 1 year of the message"
+    before: "OBR.22"
+    after: "MSH.7"  # Message Date/Time (deterministic; not wall-clock NOW)
     allow_equal: true
     tolerance: "1y"
 

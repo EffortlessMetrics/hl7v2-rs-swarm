@@ -129,8 +129,7 @@ fn create_ack_msh_segment(original: &Message) -> Result<Segment, Error> {
     let sending_fac = get_field_value(original_msh, 3).unwrap_or_else(|| "HL7V2RS".to_string());
     let receiving_app = get_field_value(original_msh, 4).unwrap_or_default();
     let receiving_fac = get_field_value(original_msh, 5).unwrap_or_default();
-    let message_type = get_field_value(original_msh, 8).unwrap_or_else(|| "ACK".to_string());
-    let control_id = get_field_value(original_msh, 9).unwrap_or_default();
+    let trigger_event = get_field_component(original_msh, 8, 1);
     let processing_id = get_field_value(original_msh, 10).unwrap_or_else(|| "P".to_string());
     let version = get_field_value(original_msh, 11).unwrap_or_else(|| "2.5.1".to_string());
 
@@ -209,28 +208,29 @@ fn create_ack_msh_segment(original: &Message) -> Result<Segment, Error> {
         }],
     });
 
-    // MSH-9: Message Type - should be "ACK^MessageType^TriggerEvent"
-    // Format: ACK^MessageType^TriggerEvent (2 components)
-    // The original message_type may contain ^ separators (e.g., "ADT^A01")
-    // We preserve it as a single component to maintain the original format
+    // MSH-9: Message Type is ACK^<original trigger event>^ACK
+    // (HL7 Table 0003/0354 structure for acknowledgments).
+    let mut msh9_comps = vec![Comp {
+        subs: vec![Atom::Text("ACK".to_string())],
+    }];
+    if let Some(trigger) = trigger_event {
+        msh9_comps.push(Comp {
+            subs: vec![Atom::Text(trigger)],
+        });
+        msh9_comps.push(Comp {
+            subs: vec![Atom::Text("ACK".to_string())],
+        });
+    }
     fields.push(Field {
-        reps: vec![Rep {
-            comps: vec![
-                Comp {
-                    subs: vec![Atom::Text("ACK".to_string())],
-                },
-                Comp {
-                    subs: vec![Atom::Text(message_type.clone())],
-                },
-            ],
-        }],
+        reps: vec![Rep { comps: msh9_comps }],
     });
 
-    // MSH-10: Message Control ID
+    // MSH-10: New unique Message Control ID for this ACK.
+    // The original control ID is echoed in MSA-2, not reused here.
     fields.push(Field {
         reps: vec![Rep {
             comps: vec![Comp {
-                subs: vec![Atom::Text(control_id)],
+                subs: vec![Atom::Text(new_ack_control_id())],
             }],
         }],
     });
@@ -304,14 +304,35 @@ fn create_msa_segment(original: &Message, code: AckCode) -> Result<Segment, Erro
 /// This helper function extracts the text value from the first repetition,
 /// first component, first subcomponent of a field at the given 1-based index.
 fn get_field_value(segment: &Segment, field_index: usize) -> Option<String> {
+    get_field_component(segment, field_index, 0)
+}
+
+/// Get one component of a field value (0-based component index).
+fn get_field_component(
+    segment: &Segment,
+    field_index: usize,
+    component_index: usize,
+) -> Option<String> {
     let field = segment.fields.get(field_index.checked_sub(1)?)?;
     let rep = field.reps.first()?;
-    let comp = rep.comps.first()?;
+    let comp = rep.comps.get(component_index)?;
 
     match comp.subs.first()? {
         Atom::Text(text) => Some(text.clone()),
         Atom::Null => None,
     }
+}
+
+/// Generate a new, unique Message Control ID for an ACK message.
+fn new_ack_control_id() -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let counter = COUNTER.fetch_add(1, Ordering::Relaxed) % 1000;
+    format!(
+        "ACK{}{:03}",
+        chrono::Utc::now().format("%Y%m%d%H%M%S"),
+        counter
+    )
 }
 
 /// Generate an ACK message with an optional ERR segment.
@@ -453,6 +474,36 @@ PID|1||123456^^^HOSP^MR||Doe^John\r",
         require_eq(get(&response, "MSH.6"), Some("SENDFAC"), "MSH-6")?;
         require_eq(get(&response, "MSA.1"), Some("CA"), "MSA-1")?;
         require_eq(get(&response, "MSA.2"), Some("CTRL123"), "MSA-2")?;
+
+        Ok(())
+    }
+
+    #[test]
+    fn ack_msh9_carries_trigger_and_msh10_is_new() -> Result<(), Box<dyn std::error::Error>> {
+        let original = sample_message()?;
+        let first = ack(&original, AckCode::AA)?;
+        let second = ack(&original, AckCode::AA)?;
+
+        // Sample original is ORM^O01, so ACK MSH-9 must be ACK^O01^ACK.
+        require_eq(get(&first, "MSH.9.1"), Some("ACK"), "ACK MSH-9.1")?;
+        require_eq(get(&first, "MSH.9.2"), Some("O01"), "ACK MSH-9.2")?;
+        require_eq(get(&first, "MSH.9.3"), Some("ACK"), "ACK MSH-9.3")?;
+        let written = crate::writer::write(&first);
+        let written = String::from_utf8_lossy(&written);
+        require(
+            written.contains("ACK^O01^ACK"),
+            "written ACK must contain ACK^O01^ACK in MSH-9",
+        )?;
+        // MSA-2 echoes the original control ID; MSH-10 must be new and unique.
+        require_eq(get(&first, "MSA.2"), Some("CTRL123"), "MSA-2")?;
+        require(
+            get(&first, "MSH.10") != Some("CTRL123"),
+            "ACK MSH-10 must not reuse the original control ID",
+        )?;
+        require(
+            get(&first, "MSH.10") != get(&second, "MSH.10"),
+            "consecutive ACKs must have distinct MSH-10 values",
+        )?;
 
         Ok(())
     }
