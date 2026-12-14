@@ -75,7 +75,7 @@ performed; no registry claim is made here.
   in `conformance_facade.rs`; the all-OBX test additionally asserts
   `OBX[1].5 != OBX[2].5` first so a broken indexer cannot pass vacuously.
 
-## Release candidate: `04dc2a6` (2026-12-14, tree clean)
+## Release candidate: `04dc2a6` (2026-12-14, tree clean) — superseded by `f7d19f5` below
 
 Eleven local commits on `main` since `161b93c`, all building in sequence
 (commit subjects in `git log`; full list: core limits/ACK/profile API,
@@ -177,3 +177,91 @@ interceptor remains a follow-up, not a release condition.
   enforced surface, and duplicate lint/path receipts; `policy-report` prints
   remaining lifetime and actionable problems. The no-panic checker already
   enforced both expiry and stale-entry rejection.
+
+## Release candidate: `f7d19f5` (2026-12-14, tree clean)
+
+`04dc2a6` was a qualified local tree, but it was **13 commits behind
+`origin/main`** and had never been reconciled against the open PRs and issues.
+This round closed that gap and moved the work from source-tree quality to
+installed and operated product quality.
+
+### Reconciled upstream work
+
+The candidate was missing real fixes that shipped in `origin/main` after it was
+cut: batch BHS/FHS field mapping (#154), two-digit seconds in `parse_hl7_tm`
+(#153), impossible-calendar-date and misplaced-dot rejection (#150, #151), the
+degenerate-regex panic guard (#149), synthetic template mapping (#148), UTF-8
+delimiters instead of `as u8` truncation (#147), temporal rule tolerance (#146),
+query/conformance panic guards (#145), and the advisory dependency bump (#152).
+Merge commit `c8fef03`; only three conflicts (pyo3, a duplicated guard, lockfile).
+
+An un-PR'd branch (`claude/issue-fixes-review-cvhker`) held three more real
+defects, now integrated with tests:
+
+- **PHI leak**: component-path redaction only touched repetition 1 while the
+  receipt reported `Applied` (reproduced; fixed and tested).
+- **Batch writer**: emitted `BHS|^~\E\&|`, escaping its own encoding characters.
+- **File batch**: re-derived delimiters per nested batch, producing output the
+  crate's own parser cannot read.
+
+### Correctness found while qualifying
+
+- Shipped `examples/profiles/{ADT_A01,ORU_R01}.yaml` failed their own linter
+  (`150y`/`1y` tolerances, `NOW` paths, nonexistent `after` operator, inverted
+  ordering rules) and declared required segments the built-in sample lacks.
+  `parse_tolerance` now accepts `y` (365-day approximation, documented), the
+  `after` operator exists, and both profiles lint clean and validate the sample.
+- Temporal rules rejected legal HL7 timestamps: `parse_datetime` accepted only
+  8/10/14 characters, so minute-precision `MSH-7` produced `INVALID_DATETIME`;
+  hour precision was unparseable despite a declared `Hour` variant. Both fixed.
+- **Advisory backlog**: 19 vulnerabilities + 5 denied warnings in the lockfile,
+  with the Security workflow red for five consecutive runs. Cleared with a
+  surgical update of only the affected crates; `cargo audit` (CI ignore set) now
+  exits 0. A blanket `cargo update` was rejected because it caused a stack
+  overflow in profile lint.
+
+### Qualification lanes (six, in isolated worktrees)
+
+| Area | Outcome |
+| --- | --- |
+| gRPC | 18 transport-level tests over real sockets (parse/validate/ack/corpus, auth, malformed frames, limits, streaming, HTTP↔gRPC↔library parity) plus 67 existing contract tests. Found: health RPC is behind auth, no TLS, fail-open default, `GenerateAck.error_message` ignored (issue #189). |
+| Rate limiting | Per-client token bucket for HTTP **and** gRPC, bounded eviction, proxy-trust opt-in, 429/`RESOURCE_EXHAUSTED`, 10 integration tests, ADR-016. |
+| Shutdown | Bounded drain with deadline: HTTP `with_graceful_shutdown` + abort race, tonic `serve_with_shutdown`, `/ready` → 503 while draining, `/health` stays 200. Measured: 402 ms for a 400 ms deadline; open gRPC stream terminated at 502 ms/500 ms. Manifests raised to 40 s. |
+| Python | manylinux2014 wheel in the pinned container with auditwheel verification, sdist install-back on Windows and Linux, CPython 3.10–3.13 matrix, PEP 639 metadata, SHA-pinned publish action, same-SHA TestPyPI gate, Trusted Publishing runbook. |
+| Deployment | Image build/run non-root, health/ready/auth/413, digest receipt + digest-pinned render with fail-closed checks, kubeconform 7/7, ephemeral `kind` rollout 3/3, Nix evaluation (build blocked: non-hermetic Swagger UI fetch, no `flake.lock`). |
+| Policy | D4 resolved by deletion (the unwired `hl7v2-cli` config loader; the real `ServerConfig` path was already wired). 9 of 22 debt receipts retired; `check-lint-policy` rejects stale/expired/unenforced/duplicate receipts and runs ~3× faster. |
+
+### New distribution surface
+
+No workflow built or published the server image. `publish-image.yml` now builds,
+smokes (health, ready, 401, bounded shutdown), and only on an explicit
+`push=true` from `main` publishes to GHCR with `provenance: mode=max` and an SBOM,
+then re-pulls by digest, re-smokes, and records an image-digest receipt.
+`docs/releases/2-0-0-release-manifest.md` records the inventory, ordering, and
+which surfaces are independently releasable.
+
+### SHA-pinned receipts at `f7d19f5` (tree clean)
+
+`target/rc4-sha.txt`, `target/rc4-gate.log`, `target/rc4-workspace-test.log`,
+`target/rc4-package-list.log`, `target/rc4-audit.log`,
+`target/rc4-wheel-proof.log`.
+
+- `cargo run -p xtask -- gate --check` — exit 0.
+- `cargo test --workspace --all-features` — exit 0.
+- `cargo package --list --locked` for all four publishable crates — exit 0 each.
+- `cargo audit` with the CI ignore set — exit 0.
+- Python `python-local-wheel-proof` — passed.
+- Container rebuilt from this SHA, non-root, health/ready/401, bounded
+  SIGTERM stop.
+
+### Remaining actions
+
+1. **Credentials:** TestPyPI/PyPI trusted publishers (#563), crates.io token,
+   and a decision to publish the image to GHCR.
+2. **Proofs now tracked as issues:** #187 (published digest + K8s rollout from
+   CI), #188 (remaining debt + suppression coverage), #189 (gRPC probe auth,
+   fail-open default, TLS, `GenerateAck.error_message`).
+3. **Nix:** commit `flake.lock` and make the Swagger UI fetch hermetic.
+4. **Source/swarm divergence** (source #977/#155): `check-source-sync-boundary`
+   cannot pass while 105 files differ; this is a decision about the authority
+   model, not a product defect.
