@@ -73,14 +73,7 @@ impl CliWorld {
 
     /// Run the CLI command with current arguments
     fn run_cli(&mut self) {
-        // Binary is in target/debug/ not target/debug/deps/
-        let binary_path = std::env::current_exe()
-            .expect("Failed to get current exe path")
-            .parent()
-            .expect("Failed to get parent dir")
-            .parent()
-            .expect("Failed to get parent dir")
-            .join("hl7v2-cli");
+        let binary_path = cli_binary_path();
 
         let mut cmd = Command::new(&binary_path);
         for arg in &self.command_args.clone() {
@@ -131,17 +124,40 @@ impl CliWorld {
 // Background Steps
 // ============================================================================
 
+/// Locate the built `hl7v2-cli` binary.
+///
+/// Prefers Cargo's `CARGO_BIN_EXE_*` for this package's binary, then the
+/// `CARGO_TARGET_DIR` build layout (honored because this workspace sets it
+/// pervasively in CI and tooling), then the test executable's
+/// `target/debug` sibling and the workspace `target/debug` directory (which
+/// differ when Cargo uses a separate build-dir for intermediate artifacts).
+fn cli_binary_path() -> std::path::PathBuf {
+    for var in ["CARGO_BIN_EXE_hl7v2-cli", "CARGO_BIN_EXE_hl7v2_cli"] {
+        if let Ok(path) = std::env::var(var) {
+            return std::path::PathBuf::from(path);
+        }
+    }
+    if let Ok(target_dir) = std::env::var("CARGO_TARGET_DIR") {
+        let candidate = std::path::Path::new(&target_dir).join("debug/hl7v2-cli");
+        if candidate.exists() || candidate.with_extension("exe").exists() {
+            return candidate;
+        }
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(debug_dir) = exe.parent().and_then(|deps| deps.parent())
+    {
+        let candidate = debug_dir.join("hl7v2-cli");
+        if candidate.exists() || candidate.with_extension("exe").exists() {
+            return candidate;
+        }
+    }
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/hl7v2-cli")
+}
+
 #[given("the hl7v2-cli binary is available")]
 fn given_cli_available(_world: &mut CliWorld) {
     // Just ensure we can find the binary
-    // Binary is in target/debug/ not target/debug/deps/
-    let binary_path = std::env::current_exe()
-        .expect("Failed to get current exe path")
-        .parent()
-        .expect("Failed to get parent dir")
-        .parent()
-        .expect("Failed to get parent dir")
-        .join("hl7v2-cli");
+    let binary_path = cli_binary_path();
 
     assert!(
         binary_path.exists() || binary_path.with_extension("exe").exists(),

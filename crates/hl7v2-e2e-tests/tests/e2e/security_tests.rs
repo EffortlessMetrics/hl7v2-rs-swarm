@@ -15,6 +15,7 @@ use tower::ServiceExt;
 async fn test_auth_missing_api_key_fails() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: Some("secret-key".to_string()),
@@ -49,6 +50,7 @@ async fn test_auth_missing_api_key_fails() {
 async fn test_auth_valid_api_key_succeeds() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: Some("secret-key".to_string()),
@@ -89,6 +91,7 @@ async fn test_auth_valid_api_key_succeeds() {
 async fn test_auth_invalid_api_key_fails() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: Some("secret-key".to_string()),
@@ -124,6 +127,7 @@ async fn test_auth_invalid_api_key_fails() {
 async fn test_health_metrics_public() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: Some("secret-key".to_string()),
