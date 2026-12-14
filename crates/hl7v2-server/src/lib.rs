@@ -64,7 +64,10 @@ pub use models::{
 };
 pub use rate_limit::{ClientKey, RateLimitConfig, RateLimitDecision, RateLimiter};
 pub use routes::{build_router, build_router_with_rate_limit};
-pub use server::{AppState, CorsAllowedOrigins, Server, ServerBuilder, ServerConfig};
+pub use server::{
+    AppState, CorsAllowedOrigins, DrainState, Server, ServerBuilder, ServerConfig, shutdown_signal,
+    with_drain,
+};
 
 /// Server error types
 #[derive(Debug, thiserror::Error)]

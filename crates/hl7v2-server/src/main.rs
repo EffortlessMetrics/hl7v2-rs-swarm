@@ -1,6 +1,6 @@
 //! HL7v2 HTTP/REST API server binary.
 
-use hl7v2_server::{Server, ServerConfig};
+use hl7v2_server::{Server, ServerConfig, shutdown_signal};
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 #[tokio::main]
@@ -31,11 +31,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         tracing::warn!("API key authentication disabled (public access enabled)");
     }
     tracing::info!("CORS allowed origins: {:?}", config.cors_allowed_origins);
+    tracing::info!(
+        "Graceful shutdown deadline: {}s (HL7V2_SHUTDOWN_TIMEOUT_SECS)",
+        config.shutdown_timeout.as_secs()
+    );
 
-    // Create and run server
+    // Create and run server. The signal handler is installed here so that
+    // SIGTERM/SIGINT (CTRL_C on Windows) starts a bounded drain.
     let server = Server::new(config);
 
-    server.serve().await?;
+    server.serve_with_shutdown(shutdown_signal()).await?;
 
     Ok(())
 }
@@ -70,7 +75,7 @@ where
 }
 
 fn usage() -> &'static str {
-    "Usage: hl7v2-server [--print-config]\n\nOptions:\n  --print-config  Print sanitized effective server configuration as JSON and exit\n  -h, --help      Print help\n\nEnvironment:\n  HL7V2_CONFIG                Optional TOML/YAML config file with [server], [ack], and [quarantine] settings\n  BIND_ADDRESS                Override bind address, for example 0.0.0.0:8080\n  HL7V2_API_KEY               API key for protected /hl7/* routes\n  HL7V2_CORS_ALLOWED_ORIGINS  Comma-separated CORS origins, or * for any\n  HL7V2_PROFILE_PATHS         Profile files that must load before readiness passes\n  HL7V2_BUNDLE_OUTPUT_ROOT    Existing writable directory for server-generated evidence bundles\n  HL7V2_MAX_BODY_SIZE           Max request body in bytes, for example 10485760 (default: 10485760)\n  HL7V2_RATE_LIMIT_ENABLED      Per-client token bucket on HTTP and gRPC (default: true)\n  HL7V2_RATE_LIMIT_PER_SECOND   Sustained requests per second per client (default: 2)\n  HL7V2_RATE_LIMIT_BURST        Burst allowance per client (default: 20)\n  HL7V2_RATE_LIMIT_MAX_CLIENTS  Max tracked clients before LRU eviction (default: 10000)\n  HL7V2_TRUST_PROXY_HEADERS     Trust X-Forwarded-For from one reverse proxy (default: false)\n  RUST_LOG                    tracing filter, for example hl7v2_server=info,tower_http=debug\n  RUST_LOG_FORMAT             set to json for JSON logs; any other value uses text logs"
+    "Usage: hl7v2-server [--print-config]\n\nOptions:\n  --print-config  Print sanitized effective server configuration as JSON and exit\n  -h, --help      Print help\n\nEnvironment:\n  HL7V2_CONFIG                Optional TOML/YAML config file with [server], [ack], and [quarantine] settings\n  BIND_ADDRESS                Override bind address, for example 0.0.0.0:8080\n  HL7V2_API_KEY               API key for protected /hl7/* routes\n  HL7V2_CORS_ALLOWED_ORIGINS  Comma-separated CORS origins, or * for any\n  HL7V2_PROFILE_PATHS         Profile files that must load before readiness passes\n  HL7V2_BUNDLE_OUTPUT_ROOT    Existing writable directory for server-generated evidence bundles\n  HL7V2_MAX_BODY_SIZE           Max request body in bytes, for example 10485760 (default: 10485760)\n  HL7V2_SHUTDOWN_TIMEOUT_SECS  Graceful drain window in seconds before forced abort (default: 25)\n  HL7V2_RATE_LIMIT_ENABLED      Per-client token bucket on HTTP and gRPC (default: true)\n  HL7V2_RATE_LIMIT_PER_SECOND   Sustained requests per second per client (default: 2)\n  HL7V2_RATE_LIMIT_BURST        Burst allowance per client (default: 20)\n  HL7V2_RATE_LIMIT_MAX_CLIENTS  Max tracked clients before LRU eviction (default: 10000)\n  HL7V2_TRUST_PROXY_HEADERS     Trust X-Forwarded-For from one reverse proxy (default: false)\n  RUST_LOG                    tracing filter, for example hl7v2_server=info,tower_http=debug\n  RUST_LOG_FORMAT             set to json for JSON logs; any other value uses text logs"
 }
 
 fn init_tracing() {

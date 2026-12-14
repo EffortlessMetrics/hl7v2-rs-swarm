@@ -133,6 +133,18 @@ fn default_server() -> Server {
     Server::builder().bind("127.0.0.1:0").build()
 }
 
+/// Test server with per-client rate limiting switched off, for tests that
+/// deliberately exceed it to measure concurrency or transport behavior.
+fn server_without_rate_limit() -> Server {
+    Server::builder()
+        .bind("127.0.0.1:0")
+        .rate_limit(hl7v2_server::RateLimitConfig {
+            enabled: false,
+            ..hl7v2_server::RateLimitConfig::default()
+        })
+        .build()
+}
+
 // ---------------------------------------------------------------------------
 // Raw gRPC passthrough codec
 //
@@ -719,7 +731,9 @@ async fn grpc_transport_enforces_configured_max_message_size_on_responses() {
 async fn grpc_transport_serves_concurrent_requests_beyond_the_configured_cap() {
     // The server applies a compiled-in concurrency cap and must provide
     // backpressure rather than dropping or failing excess in-flight requests.
-    let harness = GrpcHarness::start(default_server()).await;
+    // Per-client rate limiting is disabled here so this measures concurrency
+    // backpressure; the limiter itself is covered by rate_limit_test.
+    let harness = GrpcHarness::start(server_without_rate_limit()).await;
     let client = harness.client().await;
 
     let mut tasks = Vec::with_capacity(GRPC_MAX_CONCURRENT_REQUESTS + 50);
