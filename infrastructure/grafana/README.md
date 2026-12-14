@@ -93,7 +93,7 @@ services:
     restart: unless-stopped
 
   hl7v2-server:
-    image: hl7v2-server:1.5.0
+    image: hl7v2-server:2.0.0
     ports:
       - "8080:8080"
     environment:

@@ -10,3 +10,9 @@ claim = "public Python registry proof process"
 proof = "cargo +1.95.0 run -p xtask -- python-public-registry-proof --index testpypi --version <version>"
 status = "blocked-external"
 blocker = "#563"
+
+[[guide]]
+path = "docs/guides/migration-2-0.md"
+claim = "1.5.0 to 2.0.0 breaking-change migration"
+proof = "cargo run -p xtask -- gate --check (doc links); API paths verified against hl7v2 source"
+status = "prose"

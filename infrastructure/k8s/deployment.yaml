@@ -4,7 +4,7 @@ metadata:
   name: hl7v2-server
   labels:
     app: hl7v2-server
-    version: v1.5.0
+    version: v2.0.0
 spec:
   replicas: 3
   selector:
@@ -19,7 +19,7 @@ spec:
     metadata:
       labels:
         app: hl7v2-server
-        version: v1.5.0
+        version: v2.0.0
       annotations:
         prometheus.io/scrape: "true"
         prometheus.io/port: "8080"
@@ -33,7 +33,7 @@ spec:
 
       containers:
       - name: hl7v2
-        image: hl7v2-rs:1.5.0
+        image: hl7v2-rs:2.0.0
         # Version-tagged example for local/internal deployment smoke. Use
         # deployment.digest.example.yaml for production provenance receipts.
         imagePullPolicy: IfNotPresent

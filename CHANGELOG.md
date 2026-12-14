@@ -9,6 +9,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-13
+
+### Breaking Changes
+
+- Bumped the workspace and all inter-crate version pins from 1.5.0 to 2.0.0.
+  Manual review against v1.5.0 found a major break: profile structs
+  gained public fields, so this release cannot ship as 1.x.
+- Added `required` and `repetition` to `SegmentSpec`, `hl7_table` to
+  `ValueSet`, and `required`/`repetition` to `ProfileExplainSegment`; the
+  three structs are now `#[non_exhaustive]`.
+- ACK generation now writes MSH-9 as `ACK^<trigger>^ACK` and generates a new
+  MSH-10 control ID for each ACK; the original control ID remains in MSA-2.
+- `parse`/`parse_mllp` now reject inputs over 32 MiB and batch entry points
+  reject inputs over 256 MiB with the new `Error::MessageTooLarge` variant.
+- Removed the unused `sqlx` dependency from the `persistent-cache` feature;
+  the profile cache remains an in-memory L1 LRU with no PostgreSQL L2 tier.
+- Removed the `StreamError::ChannelError` variant; oversized input now
+  surfaces as `StreamError::MessageTooLarge` and all other failures as
+  `StreamError::ParseError`. Exhaustive matches on `StreamError` must drop
+  the `ChannelError` arm.
+
+### Fixed
+
+- Fixed a debug-build subtract-overflow panic when a manually constructed
+  MSH field-0 `Path`/`LocatedPath` was used with `get_located` or
+  `get_presence_located`.
+- Wired `ServerConfig::max_body_size` into the HTTP router with
+  `DefaultBodyLimit`; it previously applied only to gRPC.
+- Fixed `PersistentProfileCache::new(0)` panicking; capacity 0 now clamps to 1.
+- Upgraded vulnerable dependencies (pyo3 0.30, utoipa-swagger-ui 10, zip 9,
+  rustls, quinn-proto, h2, serde_json, url, lru 0.18, and others) so the gated
+  `cargo audit` run reports no vulnerabilities.
+- Made xtask policy expiry checks use the real calendar date instead of a
+  frozen 2026-05-06, and renewed the expired clippy-debt and CI-lane receipts
+  to 2027-06-30.
+- Corrected stale `hl7v2 serve`/`hl7v2 doctor` commands in `docs/STATUS.md`
+  to the installed `hl7v2-cli` binary name.
+- Fixed the file-policy checker to auto-allow `LICENSE`/`NOTICE` files in
+  nested crate directories; the four publishable crates now ship a `LICENSE`
+  file for `cargo package`.
+- Fixed `xtask gate --only` accepting unknown values silently; the flag is
+  now a validated enum, and a stale no-panic baseline fails the check
+  instead of passing with drift.
+- Fixed gRPC and HTTP error responses leaking internal error detail; clients
+  now receive static text and the detail is only logged.
+- Fixed the streaming facade never surfacing `StreamError::MessageTooLarge`
+  and clamping a zero builder buffer size; `StreamError` is re-exported at
+  the crate root.
+- Fixed the `profile-core` feature missing its `sha2` dependency, and
+  removed the BOM and LF separators from HL7 disk fixtures so they match
+  the CR-separated inline samples.
+
 ### Added
 
 - Added gRPC enhanced ACK parity for commit ACK codes `CA`, `CE`, and `CR`
@@ -261,6 +313,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   command repair and finite numeric validation fix landed on `main`.
 - Recorded the first hosted-traffic calibration audit for the advisory `ripr`
   evidence surface and kept the lane non-blocking.
+- Added real readiness and uptime to the gRPC health check, plus tonic
+  server concurrency limits (100) and a 30 second request timeout.
+- Added `abi3-py310` to the Python bindings so one wheel covers CPython
+  3.10 and later, and publish the sdist from the Python release workflows.
+- Added `xtask check-features` and wired it into the CI fast stage.
+- Added a fixture drift-guard test that fails when `hl7v2-test-utils`
+  disk fixtures diverge from the inline `SampleMessages` strings, and
+  strengthened `assert_hl7_roundtrips` to deep-compare field values.
+- Pinned `flake.nix` to Rust 1.95.0 and built its Rust platform from the
+  pinned toolchain.
 
 ---
 
@@ -407,6 +469,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Security Hardening**: Corrected TruffleHog scan ranges and refined license regression checks to eliminate false positives in documentation.
 
 ### Fixed
+
 - Corrected field indices for MSH metadata extraction in gRPC and Lifecycle components.
 - Resolved type inference ambiguities in examples caused by recent model refactoring.
 - Fixed numerous Clippy warnings including `collapsible-if`, `field-reassign-with-default`, and `io-other-error`.
@@ -438,6 +501,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Generation**: Extracted `hl7v2-ack`, `hl7v2-faker`, `hl7v2-template`, and `hl7v2-template-values`.
 
 ### Fixed
+
 - Fixed critical infinite loop in streaming parser during partial segment reads.
 - Resolved message boundary detection issues in sequential MLLP streams.
 - Fixed race conditions in E2E tests caused by TCP port collisions.
