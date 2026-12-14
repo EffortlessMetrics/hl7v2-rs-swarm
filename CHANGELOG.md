@@ -32,6 +32,55 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [2.0.0] - 2026-12-13
 
+### Release-candidate hardening
+
+- Server: added per-client token-bucket rate limiting to **both** HTTP and gRPC,
+  enabled by default at 2 req/s with a burst of 20. gRPC previously had no
+  per-client limit; the HTTP limiter was compiled in and unconfigurable.
+  Configure with `HL7V2_RATE_LIMIT_ENABLED`, `HL7V2_RATE_LIMIT_PER_SECOND`,
+  `HL7V2_RATE_LIMIT_BURST`, `HL7V2_RATE_LIMIT_MAX_CLIENTS`, and
+  `HL7V2_TRUST_PROXY_HEADERS`. Rejections are `429` (HTTP) and
+  `RESOURCE_EXHAUSTED` (gRPC) with a retry hint and no client address or PHI.
+- Server: added bounded graceful shutdown. SIGTERM/SIGINT stop new work, let
+  in-flight requests finish, flip `/ready` to 503, and abort anything still
+  running at `HL7V2_SHUTDOWN_TIMEOUT_SECS` (default 25). `/health` keeps
+  reporting liveness.
+- Server: `HL7V2_MAX_BODY_SIZE` is now honored from the environment (it was
+  previously only a CLI flag), and `--print-config` reports the effective rate
+  limit and shutdown deadline.
+- Server config: `ServerConfig` gained `rate_limit` and `shutdown_timeout`
+  fields, which is source-breaking for exhaustive struct literals.
+- Core: fixed component-path redaction only applying to the first field
+  repetition, which could leave PHI in later repetitions while the safe-analysis
+  receipt still reported the rule as `Applied`.
+- Core: fixed batch and file-batch writers escaping their own encoding
+  characters (`BHS|^~\E\&|`) and re-deriving delimiters per nested batch, which
+  produced output the crate's own parser cannot read.
+- Conformance: added the `y` tolerance unit (365-day approximation), the `after`
+  condition operator, and support for every legal HL7 timestamp precision in
+  temporal rules; minute-precision `MSH-7` and hour precision previously failed
+  as `INVALID_DATETIME`.
+- Profiles: the shipped `ADT_A01` and `ORU_R01` examples now pass their own
+  linter and validate the built-in sample (they used `150y`/`1y` tolerances, a
+  `NOW` path, an unimplemented operator, and inverted ordering rules).
+- Security: cleared the advisory backlog (19 vulnerabilities, 5 denied warnings)
+  with a surgical dependency update; `cargo audit` with the CI ignore set now
+  exits 0.
+- Python: the wheel is built in the pinned manylinux2014 container with
+  `auditwheel` verification and a CI guard that rejects non-manylinux tags; the
+  sdist installs from source on Windows and Linux; metadata uses PEP 639;
+  `cp310-abi3` is verified on CPython 3.10 through 3.13; the publish action is
+  pinned to a commit SHA and PyPI requires a same-SHA TestPyPI proof.
+- Deployment: added a fail-closed container publish workflow (build, smoke,
+  optional GHCR push with `provenance: mode=max` and SBOM, digest receipt
+  artifact), digest-pinned manifest rendering, and corrected Kubernetes
+  manifests (existing ConfigMaps, Secret-wired API key, startup probe,
+  40 s termination grace).
+- Policy: deleted the unwired `hl7v2-cli` config loader (the real
+  `ServerConfig` path was already wired), removed the unread `[cli]`/`[logging]`
+  config sections, retired 9 of 22 clippy-debt receipts, and made
+  `check-lint-policy` reject stale, expired, unenforced, and duplicate receipts.
+
 ### Breaking Changes
 
 - Bumped the workspace and all inter-crate version pins from 1.5.0 to 2.0.0.
