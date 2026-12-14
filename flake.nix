@@ -18,9 +18,16 @@
         };
 
         # Rust toolchain for Nix builds.
-        # Note: Using stable Rust toolchain from rust-overlay
-        rustToolchain = pkgs.rust-bin.stable.latest.default.override {
+        # Pinned to 1.95.0 to match rust-toolchain.toml and the workspace MSRV.
+        rustToolchain = pkgs.rust-bin.stable."1.95.0".default.override {
           extensions = [ "rust-src" "rust-analyzer" "clippy" "rustfmt" ];
+        };
+
+        # Rust platform built from the pinned toolchain, so package builds
+        # use the same compiler as the dev shells and checks.
+        rustPlatform = pkgs.makeRustPlatform {
+          cargo = rustToolchain;
+          rustc = rustToolchain;
         };
 
         # Native build inputs
@@ -80,7 +87,7 @@
       in
       {
         # Default package
-        packages.default = pkgs.rustPlatform.buildRustPackage {
+        packages.default = rustPlatform.buildRustPackage {
           pname = "hl7v2-rs";
           version = workspaceVersion;
 

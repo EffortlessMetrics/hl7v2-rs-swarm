@@ -34,8 +34,14 @@ jobs:
       - name: Install cargo-audit
         run: cargo install cargo-audit --version 0.22.1 --locked
 
+      # RUSTSEC-2023-0071 (rsa/sqlx) is gone: sqlx was removed from the
+      # tree, so no ignore flag is passed for it. Remaining ignores are
+      # unmaintained notices, not vulnerabilities:
+      # RUSTSEC-2026-0543 chrono (direct dep, no patched release),
+      # RUSTSEC-2026-0542 humantime (cucumber dev-dependency only),
+      # RUSTSEC-2024-0449 unsafe-libyaml (serde_yaml_ng in xtask only).
       - name: Run Audit
-        run: cargo audit --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0097 --deny warnings
+        run: cargo audit --ignore RUSTSEC-2026-0097 --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0542 --ignore RUSTSEC-2024-0449 --deny warnings
 
       - name: Generate Audit Report
         if: failure()
