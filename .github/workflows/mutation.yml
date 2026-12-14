@@ -149,6 +149,22 @@ jobs:
           else:
               reason = "no mutation label or high-risk diff"
 
+          # A release-sized diff yields hundreds of mutants, so the advisory PR
+          # lane exhausts its job budget without finishing. Nightly runs the
+          # full workspace mutation; cap the PR lane by diff size instead of
+          # reporting a timeout as a defect.
+          MAX_ADVISORY_DIFF_FILES = 80
+          if (
+              run_mutation
+              and event_name == "pull_request"
+              and len(changed) > MAX_ADVISORY_DIFF_FILES
+          ):
+              run_mutation = False
+              reason = (
+                  f"diff-too-large:{len(changed)}-files "
+                  "(full runtime mutation runs nightly)"
+              )
+
           output = Path(os.environ["GITHUB_OUTPUT"])
           with output.open("a", encoding="utf-8") as handle:
               handle.write(f"run_mutation={str(run_mutation).lower()}\n")
