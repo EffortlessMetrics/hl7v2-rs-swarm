@@ -495,6 +495,18 @@ segments:
 }
 
 /// HTTP server
+/// Maximum number of concurrent gRPC requests accepted by the server.
+///
+/// gRPC has no per-IP rate limiter (unlike the HTTP surface); this cap is the
+/// transport's global backpressure bound.
+pub const GRPC_MAX_CONCURRENT_REQUESTS: usize = 100;
+
+/// Maximum number of concurrent HTTP/2 streams served on one gRPC connection.
+pub const GRPC_MAX_CONCURRENT_STREAMS_PER_CONNECTION: u32 = 100;
+
+/// Maximum wall-clock time the gRPC transport allows a request to run.
+pub const GRPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub struct Server {
     config: ServerConfig,
     state: Arc<AppState>,
@@ -600,10 +612,12 @@ impl Server {
         // gRPC deployments relies on ingress/LB rate limiting. Revisit with a
         // per-IP token-bucket interceptor if gRPC is exposed without one.
         TonicServer::builder()
-            .layer(tower::limit::ConcurrencyLimitLayer::new(100))
-            .concurrency_limit_per_connection(100)
-            .max_concurrent_streams(100)
-            .timeout(std::time::Duration::from_secs(30))
+            .layer(tower::limit::ConcurrencyLimitLayer::new(
+                GRPC_MAX_CONCURRENT_REQUESTS,
+            ))
+            .concurrency_limit_per_connection(GRPC_MAX_CONCURRENT_REQUESTS)
+            .max_concurrent_streams(GRPC_MAX_CONCURRENT_STREAMS_PER_CONNECTION)
+            .timeout(GRPC_REQUEST_TIMEOUT)
             .add_service(service)
             .serve_with_incoming(TcpListenerStream::new(listener))
             .await

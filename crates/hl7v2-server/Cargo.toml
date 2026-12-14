@@ -56,6 +56,7 @@ tokio-stream = { version = "0.1.18", features = ["net"] }
 [dev-dependencies]
 tower = { workspace = true, features = ["util"] }
 http-body-util = "0.1"
+bytes = { workspace = true }
 cucumber = "0.22.1"
 serde_json = { workspace = true }
 hl7v2-test-utils = { path = "../hl7v2-test-utils" }

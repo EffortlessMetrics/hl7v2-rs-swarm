@@ -1416,6 +1416,7 @@ version = "2.0.0"
 dependencies = [
  "assert_cmd",
  "axum 0.8.9",
+ "bytes",
  "cucumber",
  "governor 0.8.1",
  "hl7v2",
