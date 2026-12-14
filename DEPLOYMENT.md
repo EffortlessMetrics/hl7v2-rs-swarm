@@ -39,10 +39,14 @@ export HL7V2_API_KEY="your-secret-key"    # API key for authentication (optional
 export RUST_LOG="info"                    # Log level: trace, debug, info, warn, error
 ```
 
-Concurrency caps (100 global/connection/stream, 30 s timeout) are compiled
-in; per-IP fairness for exposed deployments comes from the ingress layer
-(see "Internet-Facing gRPC Requirements" below, which applies to HTTP
-through the same values).
+Per-client rate limiting is enabled by default on both transports with the
+ingress-parity profile (~120 requests/minute, burst 20). Tune or disable it
+with `HL7V2_RATE_LIMIT_ENABLED`, `HL7V2_RATE_LIMIT_PER_SECOND`,
+`HL7V2_RATE_LIMIT_BURST`, `HL7V2_RATE_LIMIT_MAX_CLIENTS` and
+`HL7V2_TRUST_PROXY_HEADERS`; `hl7v2-server --print-config` prints the effective
+values. Concurrency caps (100 global/connection/stream, 30 s timeout) remain
+compiled in. See "Internet-Facing Requirements (HTTP and gRPC)" for the exact
+split between in-app controls and ingress responsibilities.
 
 ## Docker Deployment
 
@@ -121,27 +125,50 @@ deployment smoke receipt after the rendered manifest is applied.
 kubectl apply -f infrastructure/k8s/ingress.yaml
 ```
 
-### Internet-Facing gRPC Requirements
+### Internet-Facing Requirements (HTTP and gRPC)
 
-The gRPC surface enforces global concurrency (100), per-connection (100)
-and max-stream (100) caps, a 30 second request timeout, and a 10 MiB
-message cap, but it has **no per-IP rate limiter** (HTTP uses a per-IP
-GovernorLayer; tonic cannot reuse it directly). Any internet-facing gRPC
-deployment without compensating ingress controls is non-compliant: a
-single client can otherwise monopolize the shared concurrency slots and
-starve legitimate callers.
+Both transports enforce a per-client token bucket in-app, keyed by the socket
+peer address. The default is the ingress-parity profile: 2 requests/second with
+a burst of 20, tracked for at most 10,000 clients (approximate
+least-recently-used eviction). HTTP answers `429 Too Many Requests` with a
+`Retry-After` header; gRPC answers `RESOURCE_EXHAUSTED` with a `retry-after`
+metadata hint. The limiter applies to the `/hl7/*` API surface only: `/health`,
+`/ready` and `/metrics` are never throttled so probes and scrapers keep working
+while a client is shedding load. See
+[ADR-016](docs/adr/0016-per-client-rate-limiting.md).
 
-Required ingress controls for exposed gRPC (mirroring HTTP parity):
+`X-Forwarded-For` is ignored by default because clients can forge it. Set
+`HL7V2_TRUST_PROXY_HEADERS=true` only when exactly one trusted reverse proxy
+sits directly in front of the server and rewrites or appends that header; the
+right-most well-formed entry is then used as the client key. Without that
+opt-in, the socket peer is always the key (fail closed), so traffic that
+arrives through an untrusted proxy is attributed to the proxy.
 
-- Per-IP token bucket: ~120 requests/minute, burst 20.
+The gRPC surface also enforces global concurrency (100), per-connection (100)
+and max-stream (100) caps, a 30 second request timeout, and a 10 MiB message
+cap.
+
+In-app limits control a single client's share of one server instance. They do
+**not** replace the ingress boundary. Keep these ingress responsibilities:
+
+| Control | Owner | Why it stays at ingress |
+| --- | --- | --- |
+| TLS termination and certificate rotation | Ingress | The server speaks plaintext HTTP/2 and h2c; it does not terminate TLS. |
+| L3/L4 DDoS absorption, SYN floods, connection-rate caps | Ingress | Volumetric attacks must be dropped before they consume server connections. |
+| Global quota (per tenant/day, total cluster throughput) | Ingress / API gateway | Requires fleet-wide state; the app only sees one instance. |
+| IP reputation and denylisting | Ingress / WAF | Shared threat intelligence is an edge concern. |
+| Per-client token bucket | **App** (this limiter) and optionally ingress | The app guarantees one client cannot monopolize its concurrency slots even when the ingress is misconfigured. Ingress limits still add cluster-wide enforcement. |
+
+Required ingress controls for exposed deployments:
+
+- Per-IP token bucket mirroring or tightening the in-app profile, for example
+  ~120 requests/minute with burst 20. The in-app limiter is per instance, so
+  the ingress remains the enforced aggregate limit across replicas.
 - Max concurrent streams 100 per connection, 30 second upstream timeout,
   10 MiB max frame.
 - Example (nginx): `limit_req_zone $binary_remote_addr zone=grpc:10m
-  rate=2r/s;` with `limit_req zone=grpc burst=20 nodelay;` on the gRPC
-  location.
-
-An in-app per-IP token-bucket interceptor is planned as a follow-up; until
-it lands, the ingress boundary is the enforcement point.
+  rate=2r/s;` with `limit_req zone=grpc burst=20 nodelay;` on both the HTTP and
+  gRPC locations.
 
 ### Full Stack with Monitoring
 
@@ -264,9 +291,31 @@ BIND_ADDRESS="0.0.0.0:8080"  # Listen on all interfaces
 **Concurrency Limiting:**
 
 Concurrency caps are compiled in (100 global, 100 per connection, 100 max
-streams, 30 s timeout) and are not environment-configurable. Per-IP
-fairness for exposed deployments comes from the ingress layer (see
-"Internet-Facing gRPC Requirements").
+streams, 30 s timeout) and are not environment-configurable.
+
+**Per-Client Rate Limiting:**
+
+Both transports share one token-bucket limiter keyed by client IP:
+
+```bash
+HL7V2_RATE_LIMIT_ENABLED="true"      # default: true
+HL7V2_RATE_LIMIT_PER_SECOND="2"      # default: 2 (sustained requests/second per client)
+HL7V2_RATE_LIMIT_BURST="20"          # default: 20 (burst allowance per client)
+HL7V2_RATE_LIMIT_MAX_CLIENTS="10000" # default: 10000 (approximate-LRU bucket table cap)
+HL7V2_TRUST_PROXY_HEADERS="false"    # default: false; see warning below
+```
+
+Limits are per client and per server instance. `hl7v2-server --print-config`
+shows the effective values. Invalid values fail startup instead of silently
+disabling the limiter. The tracked-client table is bounded, so a flood of
+distinct addresses evicts approximate least-recently-used entries instead of
+growing memory without limit.
+
+> **Proxy header trust:** `HL7V2_TRUST_PROXY_HEADERS=true` makes the client key
+> depend on `X-Forwarded-For`. Only enable it when a trusted reverse proxy is
+> the direct peer and sets that header; otherwise clients can spoof identities
+> and sidestep the limiter. The default ignores the header and keys on the
+> socket peer address.
 
 **Request Limits:**
 ```bash
@@ -495,7 +544,7 @@ spec:
 ✅ **DO**:
 - Use API key authentication in production
 - Deploy behind HTTPS/TLS reverse proxy
-- Implement rate limiting at API gateway
+- Keep the in-app per-client rate limiter enabled and mirror it at the API gateway
 - Use network policies to restrict access
 - Enable audit logging
 - Rotate API keys regularly
@@ -512,14 +561,24 @@ spec:
 
 ### Concurrency Limit
 
-Adjust based on capacity testing:
+Concurrency caps are compiled in (100 concurrent requests, per connection and
+per stream). Adjust capacity with replica count rather than an environment
+variable.
+
+Per-client fairness is configurable:
 
 ```bash
-# Default: 100 concurrent requests
-export HL7V2_MAX_CONCURRENT="200"
+# Raised ceiling for a known, high-volume integration partner fleet
+export HL7V2_RATE_LIMIT_PER_SECOND="50"
+export HL7V2_RATE_LIMIT_BURST="200"
+export HL7V2_RATE_LIMIT_MAX_CLIENTS="20000"
 ```
 
-See [ADR-012: Rate Limiting and Backpressure Strategy](docs/adr/0012-rate-limiting-and-backpressure.md) for guidance.
+Keep the default (2 r/s, burst 20) for internet-facing deployments and let the
+ingress enforce the aggregate limit across replicas. See
+[ADR-012: Rate Limiting and Backpressure Strategy](docs/adr/0012-rate-limiting-and-backpressure.md)
+and [ADR-016: Per-Client Rate Limiting](docs/adr/0016-per-client-rate-limiting.md)
+for guidance.
 
 ### Resource Limits
 
@@ -684,7 +743,8 @@ docker stats hl7v2-server
 # Reduce max body size
 export HL7V2_MAX_BODY_SIZE="524288"  # 512KB
 
-# Concurrency caps are compiled in; shed load at the ingress/LB layer
+# Concurrency caps are compiled in; shed load with the ingress/LB layer and
+# keep the per-client limiter's tracked-client table bounded (default 10000).
 ```
 
 ### Debug Mode

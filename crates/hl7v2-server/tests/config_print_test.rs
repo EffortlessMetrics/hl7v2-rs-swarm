@@ -60,5 +60,21 @@ fn print_config_outputs_sanitized_effective_config_and_exits()
         return Err(std::io::Error::other("print-config did not include CORS origin").into());
     }
 
+    let rate_limit = config.get("rate_limit");
+    if rate_limit
+        .and_then(|value| value.get("enabled"))
+        .and_then(serde_json::Value::as_bool)
+        != Some(true)
+    {
+        return Err(std::io::Error::other("print-config did not include rate limit state").into());
+    }
+    if rate_limit
+        .and_then(|value| value.get("burst"))
+        .and_then(serde_json::Value::as_u64)
+        != Some(20)
+    {
+        return Err(std::io::Error::other("print-config did not include rate limit burst").into());
+    }
+
     Ok(())
 }

@@ -35,6 +35,7 @@ We use the format popularized by Michael Nygard:
 | [0013](0013-authentication-strategy.md) | Authentication Strategy | Accepted | 2026-03-04 |
 | [0014](0014-observability-architecture.md) | Observability Architecture | Accepted | 2026-03-04 |
 | [0015](0015-collapse-public-crate-surface.md) | Collapse Public Crate Surface | Accepted | 2026-05-06 |
+| [0016](0016-per-client-rate-limiting.md) | Per-Client Rate Limiting | Accepted | 2026-12-14 |
 
 ## HL7V2 Governance ADRs
 
