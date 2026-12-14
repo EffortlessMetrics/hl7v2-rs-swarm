@@ -336,6 +336,57 @@ mod tests {
     }
 
     #[test]
+    fn test_disk_fixtures_match_inline_accessors() {
+        // The fixtures/*.hl7 copies must not drift from the canonical
+        // inline strings returned by SampleMessages.
+        let cases: [(&str, &str); 3] = [
+            ("fixtures/adt_a01.hl7", SampleMessages::adt_a01()),
+            ("fixtures/adt_a04.hl7", SampleMessages::adt_a04()),
+            ("fixtures/oru_r01.hl7", SampleMessages::oru_r01()),
+        ];
+        for (path, inline) in cases {
+            let disk = std::fs::read_to_string(path).unwrap_or_default();
+            assert_eq!(
+                disk.trim_end_matches(['\r', '\n']),
+                inline.trim_end_matches(['\r', '\n']),
+                "fixture {path} drifted from its inline counterpart"
+            );
+        }
+    }
+
+    #[test]
+    fn test_disk_fixtures_are_exact_hl7_bytes() {
+        // The trimmed comparison above masks terminator drift (a deleted
+        // trailing CR, CRLF line endings, or a BOM all still pass), so pin
+        // the exact bytes too: CR-only segments, no BOM, trailing CR.
+        let cases: [(&str, &str); 3] = [
+            ("fixtures/adt_a01.hl7", SampleMessages::adt_a01()),
+            ("fixtures/adt_a04.hl7", SampleMessages::adt_a04()),
+            ("fixtures/oru_r01.hl7", SampleMessages::oru_r01()),
+        ];
+        for (path, inline) in cases {
+            let disk = std::fs::read(path).unwrap_or_default();
+            assert_eq!(
+                disk,
+                inline.as_bytes(),
+                "fixture {path} differs byte-for-byte from its inline counterpart"
+            );
+            assert!(
+                !disk.contains(&b'\n'),
+                "fixture {path} must use CR-only segment terminators"
+            );
+            assert!(
+                !disk.starts_with(&[0xEF, 0xBB, 0xBF]),
+                "fixture {path} must not carry a UTF-8 BOM"
+            );
+            assert!(
+                disk.ends_with(b"\r"),
+                "fixture {path} must end with a segment terminator"
+            );
+        }
+    }
+
+    #[test]
     fn test_edge_case_empty_fields() {
         let msg = SampleMessages::edge_case("empty_fields").unwrap();
         assert!(msg.contains("|||||"));
