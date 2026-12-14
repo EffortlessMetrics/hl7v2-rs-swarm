@@ -24,6 +24,7 @@ struct MalformedMessageFixture {
 
 #[derive(Debug, serde::Deserialize)]
 struct InvalidProfileFixture {
+    #[cfg(feature = "profile")]
     yaml: String,
     forbidden: Vec<String>,
 }
