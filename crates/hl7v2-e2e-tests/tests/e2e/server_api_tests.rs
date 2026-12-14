@@ -901,6 +901,7 @@ mod server_integration {
             ack_policy: Default::default(),
             quarantine: Default::default(),
             rate_limit: Default::default(),
+            shutdown_timeout: hl7v2_server::server::DEFAULT_SHUTDOWN_TIMEOUT,
         };
 
         // Build server

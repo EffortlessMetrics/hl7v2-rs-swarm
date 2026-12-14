@@ -521,8 +521,9 @@ policies, bundle output roots, and quarantine roots are not logged by default.
 ### Configuration File
 
 Set `HL7V2_CONFIG` to a TOML or YAML file. The server consumes the `[server]`,
-`[ack]`, and `[quarantine]` sections; other sections (for example `[logging]`)
-are ignored, so set log levels with `RUST_LOG` instead.
+`[ack]`, and `[quarantine]` sections from the same checked config shape as
+`config.example.toml`. Logging is configured with `RUST_LOG` and
+`RUST_LOG_FORMAT`, not from this file.
 
 Create `config.toml`:
 

@@ -9,7 +9,7 @@ of truth for exceptions and policy state.
 | Ledger | Current job |
 | --- | --- |
 | `policy/clippy-lints.toml` | Active Rust and Clippy lint policy, staged packages, and planned Rust 1.94/1.95 lint flips. |
-| `policy/clippy-debt.toml` | Temporary cleanup debt that should expire by 2026-06-30. |
+| `policy/clippy-debt.toml` | Temporary cleanup debt that must expire, with every receipt citing an existing path and an enforced lint. |
 | `policy/clippy-exceptions.toml` | Retained Clippy suppressions, separate from broad cleanup debt. |
 | `policy/no-panic-allowlist.toml` | Panic-family exception ledger; currently empty with exact counted identity semantics. |
 | `policy/no-panic-baseline.toml` | Generated exact counted no-new-debt baseline for current panic-family findings. |

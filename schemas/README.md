@@ -40,10 +40,13 @@ Corpus generation reproducibility tracking:
 - Train/validation/test splits
 
 ### Config (`config/hl7v2-config-v1.schema.json`)
-CLI and server configuration (hl7v2.toml):
-- Server host, port, and optional API key
-- CLI defaults
-- Logging defaults
+Standalone server configuration loaded from `HL7V2_CONFIG` (`server.toml`):
+- `[server]` host, port, optional API key, and bundle output root
+- `[ack]` policy-driven ACK behavior
+- `[quarantine]` failed-redacted-validation output policy
+
+The CLI is configured with command flags only; it no longer defines a separate
+config-file surface.
 
 ### Evidence (`evidence/*-v*.schema.json`)
 Machine-readable evidence artifacts emitted by the CLI, library, server, and

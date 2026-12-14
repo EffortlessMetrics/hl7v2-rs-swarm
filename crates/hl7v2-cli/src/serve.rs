@@ -247,6 +247,10 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::expect_used,
+        reason = "legacy CLI server config test uses static fixture expects; tracked in policy/clippy-debt.toml"
+    )]
     fn test_cli_server_sources_load_security_and_evidence_config_before_cli_bind_override() {
         let dir = tempfile::tempdir().expect("tempdir should be created");
         let config_path = dir.path().join("server.toml");

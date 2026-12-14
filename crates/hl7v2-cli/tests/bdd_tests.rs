@@ -9,7 +9,6 @@
     clippy::indexing_slicing,
     clippy::panic,
     clippy::uninlined_format_args,
-    clippy::unnecessary_debug_formatting,
     clippy::unwrap_used,
     reason = "legacy CLI BDD tests use static fixtures; cleanup is tracked in policy/clippy-debt.toml"
 )]
@@ -161,8 +160,8 @@ fn given_cli_available(_world: &mut CliWorld) {
 
     assert!(
         binary_path.exists() || binary_path.with_extension("exe").exists(),
-        "CLI binary should exist at {:?}",
-        binary_path
+        "CLI binary should exist at {}",
+        binary_path.display()
     );
 }
 
@@ -655,7 +654,11 @@ fn then_output_exists(world: &mut CliWorld) {
         .output_file
         .as_ref()
         .expect("Output file should be set");
-    assert!(output.exists(), "Output file should exist at {:?}", output);
+    assert!(
+        output.exists(),
+        "Output file should exist at {}",
+        output.display()
+    );
 }
 
 #[then("the output file should be valid HL7")]

@@ -5,7 +5,6 @@
 #![expect(
     clippy::unwrap_used,
     clippy::expect_used,
-    clippy::string_slice,
     reason = "legacy BDD tests use static fixtures; cleanup is tracked in policy/clippy-debt.toml"
 )]
 
@@ -270,7 +269,7 @@ fn then_response_contains(world: &mut ServerWorld, expected: String) {
         body.contains(&expected),
         "Response body should contain '{}', got: {}",
         expected,
-        if body.len() > 200 { &body[..200] } else { body }
+        body.get(..200).unwrap_or(body)
     );
 }
 
