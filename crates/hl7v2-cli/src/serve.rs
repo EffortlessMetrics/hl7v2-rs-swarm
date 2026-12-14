@@ -176,7 +176,7 @@ fn server_config_from_cli_sources(
     bind_address: &str,
     max_body_size: usize,
 ) -> Result<ServerConfig, Box<dyn std::error::Error>> {
-    let config = ServerConfig::from_sources(
+    let mut config = ServerConfig::from_sources(
         sources.config_path,
         None,
         sources.api_key,
@@ -184,6 +184,9 @@ fn server_config_from_cli_sources(
         sources.profile_paths,
         sources.bundle_output_root,
     )?;
+    // Rate limiting is environment-driven for both the standalone server and
+    // the `hl7v2 serve` entry point, so both surfaces share one policy.
+    config.rate_limit = hl7v2_server::RateLimitConfig::from_env()?;
     Ok(apply_cli_server_args(config, bind_address, max_body_size))
 }
 

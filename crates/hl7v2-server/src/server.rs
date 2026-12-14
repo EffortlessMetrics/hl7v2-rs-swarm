@@ -6,7 +6,8 @@ use crate::models::{
 use crate::{
     Result,
     grpc::{Hl7ServiceImpl, proto::hl7_service_server::Hl7ServiceServer},
-    routes::build_router,
+    rate_limit::{GrpcRateLimitInterceptor, RateLimitConfig, RateLimiter},
+    routes::build_router_with_rate_limit,
 };
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde::{Deserialize, Serialize};
@@ -115,6 +116,8 @@ pub struct ServerConfig {
     pub ack_policy: AckPolicyConfig,
     /// Quarantine output policy for failed redacted validation.
     pub quarantine: QuarantineConfig,
+    /// Per-client rate limiting applied to both HTTP and gRPC transports.
+    pub rate_limit: RateLimitConfig,
 }
 
 impl Default for ServerConfig {
@@ -129,6 +132,7 @@ impl Default for ServerConfig {
             bundle_output_root: None,
             ack_policy: AckPolicyConfig::default(),
             quarantine: QuarantineConfig::default(),
+            rate_limit: RateLimitConfig::default(),
         }
     }
 }
@@ -155,6 +159,8 @@ pub struct PublicServerConfig {
     pub ack_policy: AckPolicyConfig,
     /// Sanitized quarantine output policy.
     pub quarantine: PublicQuarantineConfig,
+    /// Effective per-client rate limiting settings (contains no secrets).
+    pub rate_limit: RateLimitConfig,
 }
 
 /// Sanitized CORS origin policy for printed config.
@@ -204,6 +210,8 @@ impl ServerConfig {
                 ))
             })?;
         }
+
+        config.rate_limit = RateLimitConfig::from_env()?;
 
         Ok(config)
     }
@@ -298,6 +306,7 @@ impl ServerConfig {
                 write_report: self.quarantine.write_report,
                 write_bundle: self.quarantine.write_bundle,
             },
+            rate_limit: self.rate_limit.clone(),
         }
     }
 
@@ -510,6 +519,7 @@ pub const GRPC_REQUEST_TIMEOUT: std::time::Duration = std::time::Duration::from_
 pub struct Server {
     config: ServerConfig,
     state: Arc<AppState>,
+    rate_limiter: Arc<RateLimiter>,
 }
 
 impl Server {
@@ -517,6 +527,9 @@ impl Server {
     pub fn new(config: ServerConfig) -> Self {
         // Initialize Prometheus metrics recorder
         let metrics_handle = crate::metrics::init_metrics_recorder();
+
+        let rate_limiter = Arc::new(RateLimiter::new(config.rate_limit.clone()));
+        log_rate_limit_config(rate_limiter.config());
 
         let state = Arc::new(AppState {
             start_time: Instant::now(),
@@ -530,7 +543,11 @@ impl Server {
             quarantine: config.quarantine.clone(),
         });
 
-        Self { config, state }
+        Self {
+            config,
+            state,
+            rate_limiter,
+        }
     }
 
     /// Create a server builder
@@ -557,7 +574,7 @@ impl Server {
         info!("Server listening on {}", addr);
 
         // Build router
-        let app = build_router(self.state);
+        let app = build_router_with_rate_limit(self.state, self.rate_limiter);
 
         // Serve
         axum::serve(
@@ -604,13 +621,19 @@ impl Server {
                 expected_key: api_key,
             },
         );
+        // Per-client rate limiting wraps authentication so unauthenticated
+        // floods are shed before they can probe the key check.
+        let service = tonic::service::interceptor::InterceptedService::new(
+            service,
+            GrpcRateLimitInterceptor::new(self.rate_limiter),
+        );
 
-        // NOTE: no per-IP rate limiter on the gRPC surface (HTTP uses a
-        // per-IP GovernorLayer in routes.rs). Global concurrency, per-connection
-        // and max-stream caps plus the request timeout and message-size caps
-        // above bound resource exhaustion; per-IP fairness for internet-facing
-        // gRPC deployments relies on ingress/LB rate limiting. Revisit with a
-        // per-IP token-bucket interceptor if gRPC is exposed without one.
+        // Per-client fairness is enforced in-app by the shared token-bucket
+        // interceptor above (keyed by the socket peer address). Global
+        // concurrency, per-connection and max-stream caps plus the request
+        // timeout and message-size caps below bound resource exhaustion; TLS
+        // termination, L3/L4 DDoS absorption, global quotas and IP reputation
+        // remain ingress responsibilities (see DEPLOYMENT.md).
         TonicServer::builder()
             .layer(tower::limit::ConcurrencyLimitLayer::new(
                 GRPC_MAX_CONCURRENT_REQUESTS,
@@ -670,6 +693,22 @@ fn grpc_auth_interceptor(
             tracing::warn!("No gRPC API key provided");
             Err(tonic::Status::unauthenticated("valid API key required"))
         }
+    }
+}
+
+fn log_rate_limit_config(config: &RateLimitConfig) {
+    if config.enabled {
+        info!(
+            per_second = config.per_second,
+            burst = config.burst,
+            max_clients = config.max_clients,
+            trust_proxy_headers = config.trust_proxy_headers,
+            "Per-client rate limiting enabled for HTTP and gRPC"
+        );
+    } else {
+        tracing::warn!(
+            "Per-client rate limiting is disabled; one client can consume the shared concurrency budget"
+        );
     }
 }
 
@@ -735,6 +774,12 @@ impl ServerBuilder {
     /// Set the quarantine output policy.
     pub fn quarantine(mut self, quarantine: QuarantineConfig) -> Self {
         self.config.quarantine = quarantine;
+        self
+    }
+
+    /// Set the per-client rate limiting policy applied to all transports.
+    pub fn rate_limit(mut self, rate_limit: RateLimitConfig) -> Self {
+        self.config.rate_limit = rate_limit;
         self
     }
 

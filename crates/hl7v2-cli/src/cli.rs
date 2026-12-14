@@ -374,6 +374,10 @@ pub(crate) enum Commands {
     },
 
     /// Start HTTP/gRPC server for HL7 v2 processing
+    ///
+    /// Per-client rate limiting is configured with HL7V2_RATE_LIMIT_ENABLED,
+    /// HL7V2_RATE_LIMIT_PER_SECOND, HL7V2_RATE_LIMIT_BURST,
+    /// HL7V2_RATE_LIMIT_MAX_CLIENTS, and HL7V2_TRUST_PROXY_HEADERS.
     Serve {
         /// Server mode (http or grpc)
         #[arg(long, value_enum, default_value = "http")]

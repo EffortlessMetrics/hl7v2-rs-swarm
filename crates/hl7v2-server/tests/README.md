@@ -370,7 +370,7 @@ Track test execution metrics:
 Planned test additions:
 - [ ] Concurrency limit testing (503 responses)
 - [x] Authentication middleware tests (deterministic keys via shared `uselesskey` fixtures)
-- [ ] Rate limiting behavior tests
+- [x] Rate limiting behavior tests (`rate_limit_test.rs`: burst/429, gRPC `RESOURCE_EXHAUSTED`, refill, key independence, bounded table, proxy-trust)
 - [ ] WebSocket support tests (if added)
 - [ ] MLLP framing tests
 - [ ] Performance/load tests
@@ -381,7 +381,8 @@ Planned test additions:
 
 - [OpenAPI Specification](../../../api/openapi/hl7v2-api-v1.yaml) - API contract
 - [Example Profiles](../../../examples/profiles/) - Sample conformance profiles
-- [ADR-006](../../../docs/adr/0012-rate-limiting-and-backpressure.md) - Rate limiting strategy
+- [ADR-016](../../../docs/adr/0016-per-client-rate-limiting.md) - Per-client rate limiting
+- [ADR-012](../../../docs/adr/0012-rate-limiting-and-backpressure.md) - Rate limiting strategy
 - [Server Documentation](../README.md) - Server configuration and deployment
 
 ## License

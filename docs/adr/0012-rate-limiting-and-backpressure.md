@@ -1,7 +1,7 @@
 # ADR-012: Rate Limiting and Backpressure Strategy
 
 **Date**: 2025-11-19
-**Status**: ACCEPTED
+**Status**: ACCEPTED (amended by ADR-016: per-client rate limiting added in-app)
 **Author**: Claude (AI Assistant)
 **Deciders**: Project Team
 

@@ -900,6 +900,7 @@ mod server_integration {
             bundle_output_root: None,
             ack_policy: Default::default(),
             quarantine: Default::default(),
+            rate_limit: Default::default(),
         };
 
         // Build server
