@@ -39,7 +39,9 @@ jobs:
       # unmaintained notices, not vulnerabilities:
       # RUSTSEC-2026-0543 chrono (direct dep, no patched release),
       # RUSTSEC-2026-0542 humantime (cucumber dev-dependency only),
-      # RUSTSEC-2024-0449 unsafe-libyaml (serde_yaml_ng in xtask only).
+      # RUSTSEC-2024-0449 unsafe-libyaml (unmaintained; reachable in the
+      # hl7v2 product graph via serde_yaml_ng, which the workspace uses as its
+      # serde_yaml implementation -- not xtask-scoped).
       - name: Run Audit
         run: cargo audit --ignore RUSTSEC-2026-0097 --ignore RUSTSEC-2026-0543 --ignore RUSTSEC-2026-0542 --ignore RUSTSEC-2024-0449 --deny warnings
 

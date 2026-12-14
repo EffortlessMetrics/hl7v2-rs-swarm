@@ -708,7 +708,7 @@ fn lint_temporal_rules(profile: &Profile, issues: &mut Vec<ProfileLintIssue>) {
                 Some(format!("{base_path}.tolerance")),
                 format!(
                     "temporal rule tolerance '{tolerance}' is not a non-negative integer \
-                     followed by a unit (s, m, h, d), for example '30s' or '5m'"
+                     followed by a unit (s, m, h, d, y), for example '30s' or '5m'"
                 ),
             ));
         }
@@ -802,7 +802,7 @@ fn lint_rule_condition(
 
     match condition.operator.as_str() {
         "eq" | "ne" | "gt" | "lt" | "ge" | "le" | "contains" | "in" | "exists" | "not_exists"
-        | "missing" | "is_date" | "before" | "within_range" => {}
+        | "missing" | "is_date" | "before" | "after" | "within_range" => {}
         "matches_regex" => match &condition.value {
             Some(pattern) => lint_regex(
                 pattern,

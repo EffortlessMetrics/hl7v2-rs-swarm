@@ -19,9 +19,9 @@ use super::super::{
     compare_timestamps_for_before, is_coded_value, is_date, is_email, is_extended_id,
     is_hierarchic_designator, is_identifier, is_numeric, is_person_name, is_phone_number,
     is_sequence_id, is_ssn, is_string, is_time, is_timestamp, is_valid_age_range,
-    is_valid_birth_date, is_within_range, matches_complex_pattern, matches_format, parse_hl7_ts,
-    parse_hl7_ts_with_precision, truncate_to_precision, validate_checksum, validate_data_type,
-    validate_luhn_checksum, validate_mathematical_relationship,
+    is_valid_birth_date, is_within_range, matches_complex_pattern, matches_format, parse_datetime,
+    parse_hl7_ts, parse_hl7_ts_with_precision, truncate_to_precision, validate_checksum,
+    validate_data_type, validate_luhn_checksum, validate_mathematical_relationship,
 };
 use crate::model::Message;
 use crate::parse;
@@ -1019,6 +1019,79 @@ fn test_check_rule_condition_before() {
         values: None,
     };
     assert!(!check_rule_condition(&msg, &condition));
+}
+
+#[test]
+fn test_parse_datetime_accepts_hl7_partial_precision() {
+    // Every legal HL7 TS precision must parse; minute precision is common in
+    // MSH-7 and was previously rejected, which broke temporal rules.
+    for valid in [
+        "2026",
+        "202605",
+        "20260503",
+        "2026050301",
+        "202605030101",
+        "20260503010100",
+        "2026-05-03",
+    ] {
+        assert!(parse_datetime(valid).is_some(), "expected Some for {valid}");
+    }
+    assert_eq!(
+        parse_datetime("202605030101"),
+        parse_datetime("20260503010100")
+    );
+    for invalid in ["", "not-a-date", "20261301", "2026050"] {
+        assert!(
+            parse_datetime(invalid).is_none(),
+            "expected None for {invalid}"
+        );
+    }
+}
+
+#[test]
+fn test_check_rule_condition_after() {
+    let msg = parse_test_message(
+        "MSH|^~\\&|App|Fac|Recv|Fac|20230101||ADT^A01|1|P|2.5\rPID|1||12345||Doe^John||19800101\r",
+    );
+
+    // Birth date is after 1970: literal right-hand side.
+    let condition = RuleCondition {
+        field: "PID.7".to_string(),
+        operator: "after".to_string(),
+        value: Some("19700101".to_string()),
+        values: None,
+    };
+    assert!(check_rule_condition(&msg, &condition));
+
+    // Birth date is not after the message date.
+    let condition = RuleCondition {
+        field: "PID.7".to_string(),
+        operator: "after".to_string(),
+        value: Some("20230101".to_string()),
+        values: None,
+    };
+    assert!(!check_rule_condition(&msg, &condition));
+
+    // Equality satisfies neither `before` nor `after`: ordering is strict.
+    let condition = RuleCondition {
+        field: "PID.7".to_string(),
+        operator: "after".to_string(),
+        value: Some("19800101".to_string()),
+        values: None,
+    };
+    assert!(!check_rule_condition(&msg, &condition));
+
+    // `after` also resolves the right-hand side as a field path.
+    let with_admit = parse_test_message(
+        "MSH|^~\\&|App|Fac|Recv|Fac|20230101||ADT^A01|1|P|2.5\rPID|1||12345||Doe^John||19800101\rPV1|1|O|CLINIC|||||||20240101\r",
+    );
+    let condition = RuleCondition {
+        field: "PV1.10".to_string(),
+        operator: "after".to_string(),
+        value: Some("PID.7".to_string()),
+        values: None,
+    };
+    assert!(check_rule_condition(&with_admit, &condition));
 }
 
 #[test]
