@@ -7,7 +7,7 @@ mod verification_surface;
 use anyhow::{Result, anyhow};
 use cargo_metadata::{Metadata, MetadataCommand, Package};
 use clap::Parser;
-use cli::{Cli, Commands, NoPanicAction, PythonPackageIndex};
+use cli::{Cli, Commands, GateOnly, NoPanicAction, PythonPackageIndex};
 use publish::package_is_publishable;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::env;
@@ -27,6 +27,7 @@ fn main() -> Result<()> {
             changed,
             only,
         } => gate(check, changed, only)?,
+        Commands::CheckFeatures => check_features()?,
         Commands::LintFix => lint_fix()?,
         Commands::Setup => setup()?,
         Commands::Audit => audit()?,
@@ -152,7 +153,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-fn gate(check: bool, changed_only: bool, only: Option<String>) -> Result<()> {
+fn gate(check: bool, changed_only: bool, only: Option<GateOnly>) -> Result<()> {
     println!("🚀 Running gate checks...");
 
     let (changed_only, crates, changed_docs_require_link_check) = if changed_only {
@@ -174,9 +175,9 @@ fn gate(check: bool, changed_only: bool, only: Option<String>) -> Result<()> {
         (false, vec![], false)
     };
 
-    let run_fmt = only.as_deref().is_none_or(|s| s == "fmt");
-    let run_clippy = only.as_deref().is_none_or(|s| s == "clippy");
-    let run_test = only.as_deref().is_none_or(|s| s == "test");
+    let run_fmt = only.is_none_or(|lane| lane == GateOnly::Fmt);
+    let run_clippy = only.is_none_or(|lane| lane == GateOnly::Clippy);
+    let run_test = only.is_none_or(|lane| lane == GateOnly::Test);
 
     if !changed_only {
         println!("Checking lint policy...");
@@ -253,6 +254,115 @@ fn gate(check: bool, changed_only: bool, only: Option<String>) -> Result<()> {
 
     println!("✅ Gate checks passed!");
     Ok(())
+}
+
+/// Check the hl7v2 feature matrix: library compile per feature combination
+/// and test compilation for the reduced-feature sets CI otherwise never sees.
+fn check_features() -> Result<()> {
+    const SINGLES: &[&str] = &[
+        "json",
+        "profile-core",
+        "profile",
+        "persistent-cache",
+        "ack",
+        "normalize",
+        "batch",
+        "stream",
+        "network",
+        "synthetic",
+        "redact",
+        "lifecycle",
+        "experimental-guard",
+    ];
+
+    let mut failures: Vec<String> = Vec::new();
+    let mut run = |label: String, args: &[&str]| {
+        println!("Checking {label}...");
+        let status = Command::new("cargo")
+            .args(args)
+            .stdout(Stdio::inherit())
+            .stderr(Stdio::inherit())
+            .status();
+        match status {
+            Ok(status) if status.success() => {}
+            Ok(status) => failures.push(format!("{label} (exit {status})")),
+            Err(error) => failures.push(format!("{label} (spawn: {error})")),
+        }
+    };
+
+    run("default features".to_string(), &["check", "-p", "hl7v2"]);
+    run(
+        "no default features".to_string(),
+        &["check", "-p", "hl7v2", "--no-default-features"],
+    );
+    run(
+        "all features".to_string(),
+        &["check", "-p", "hl7v2", "--all-features"],
+    );
+    for feature in SINGLES {
+        run(
+            format!("feature {feature}"),
+            &[
+                "check",
+                "-p",
+                "hl7v2",
+                "--no-default-features",
+                "--features",
+                feature,
+            ],
+        );
+    }
+    run(
+        "features profile,persistent-cache".to_string(),
+        &[
+            "check",
+            "-p",
+            "hl7v2",
+            "--no-default-features",
+            "--features",
+            "profile,persistent-cache",
+        ],
+    );
+    run(
+        "features profile,redact".to_string(),
+        &[
+            "check",
+            "-p",
+            "hl7v2",
+            "--no-default-features",
+            "--features",
+            "profile,redact",
+        ],
+    );
+    for label in ["no-default", "profile"] {
+        let (label, args): (&str, &[&str]) = if label == "profile" {
+            (
+                "test-compile profile",
+                &[
+                    "test",
+                    "-p",
+                    "hl7v2",
+                    "--no-default-features",
+                    "--features",
+                    "profile",
+                    "--no-run",
+                ],
+            )
+        } else {
+            (
+                "test-compile no-default",
+                &["test", "-p", "hl7v2", "--no-default-features", "--no-run"],
+            )
+        };
+        run(label.to_string(), args);
+    }
+
+    if failures.is_empty() {
+        println!("✅ Feature matrix checks passed!");
+        Ok(())
+    } else {
+        Err(anyhow!("feature matrix failures: {}", failures.join("; ")))
+    }
 }
 
 fn lint_fix() -> Result<()> {
@@ -745,7 +855,7 @@ fn ensure_debt_receipts(policy_debt: &Path) -> Result<()> {
         let expires = top_level_quoted_value(entry, "expires").ok_or_else(|| {
             anyhow!("policy/clippy-debt.toml debt entry {entry_number} is missing expires")
         })?;
-        if expires.as_str() < "2026-05-06" {
+        if expires.as_str() < today_iso().as_str() {
             return Err(anyhow!(
                 "policy/clippy-debt.toml debt entry {entry_number} expired on {expires}"
             ));
@@ -815,7 +925,7 @@ fn parse_clippy_exceptions(text: &str) -> Result<Vec<String>> {
                 "policy/clippy-exceptions.toml exception entry {entry_number} is missing expires"
             )
         })?;
-        if expires.as_str() < "2026-05-06" {
+        if expires.as_str() < today_iso().as_str() {
             return Err(anyhow!(
                 "policy/clippy-exceptions.toml exception entry {entry_number} expired on {expires}"
             ));
@@ -1871,6 +1981,10 @@ fn check_no_panic_family(include_staged_in_strict: bool) -> Result<()> {
                     .saturating_sub(NO_PANIC_REPORT_STALE_LIMIT)
             );
         }
+        return Err(anyhow!(
+            "{} stale/surplus no-panic baseline entr(ies); run `cargo run -p xtask -- no-panic baseline` to drop or reduce them",
+            stale_baseline.len()
+        ));
     }
 
     println!(
@@ -2935,9 +3049,9 @@ fn render_no_panic_baseline(entries: &[NoPanicBaselineEntry]) -> String {
 }
 
 fn enforce_no_panic_expirations(entries: &[NoPanicAllowEntry]) -> Result<()> {
-    let today = "2026-05-06"; // CLAUDE.md fixes `today` for the policy ratchet.
+    let today = today_iso();
     for entry in entries {
-        if entry.expires.as_str() < today {
+        if entry.expires.as_str() < today.as_str() {
             return Err(anyhow!(
                 "policy/no-panic-allowlist.toml entry {} expired on {}",
                 entry.id,
@@ -3597,7 +3711,8 @@ fn file_is_auto_allowed(path: &str) -> bool {
     if path == ".gitignore" || path == ".gitattributes" {
         return true;
     }
-    if path == "LICENSE" || path == "NOTICE" {
+    let file_name = path.rsplit('/').next().unwrap_or(path);
+    if file_name == "LICENSE" || file_name == "NOTICE" {
         return true;
     }
     if path.ends_with(".md") {
@@ -4239,10 +4354,10 @@ fn companion_entry_has_broad_path_glob(raw: &str) -> bool {
 }
 
 fn enforce_file_policy_expirations(entries: &[FilePolicyEntry]) -> Result<()> {
-    let today = "2026-05-06";
+    let today = today_iso();
     for entry in entries {
         if let Some(expires) = &entry.expires
-            && expires.as_str() < today
+            && expires.as_str() < today.as_str()
         {
             return Err(anyhow!(
                 "policy/non-rust-allowlist.toml entry `{}` expired on {}",
@@ -9683,7 +9798,7 @@ fn ensure_python_publish_artifact(
     ensure_yaml_string(upload, policy.path, "uses", "actions/upload-artifact@v7")?;
     let with = yaml_child_mapping(upload, policy.path, "with")?;
     ensure_yaml_string(with, policy.path, "name", policy.artifact_name)?;
-    ensure_yaml_string(with, policy.path, "path", "dist/*.whl")?;
+    ensure_yaml_string(with, policy.path, "path", "dist/*")?;
     Ok(())
 }
 
@@ -14790,6 +14905,8 @@ docs\\README.md
             "README.md",
             "docs/X.md",
             "LICENSE",
+            "crates/hl7v2/LICENSE",
+            "crates/hl7v2-server/NOTICE",
             ".gitignore",
             ".gitattributes",
             ".envrc",

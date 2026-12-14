@@ -11,9 +11,20 @@ pub(crate) struct Cli {
     pub(crate) command: Commands,
 }
 
+/// Single gate lane selected with `gate --only`.
+#[derive(Copy, Clone, Debug, Eq, PartialEq, ValueEnum)]
+pub(crate) enum GateOnly {
+    /// Formatting only
+    Fmt,
+    /// Clippy only
+    Clippy,
+    /// Test compilation only
+    Test,
+}
+
 #[derive(Subcommand)]
 pub(crate) enum Commands {
-    /// Run all checks (format, lint, test)
+    /// Run all checks (format, lint, test compilation; CI runs the tests)
     Gate {
         /// Run in check mode (no mutation, strict CI parity)
         #[arg(long)]
@@ -22,9 +33,11 @@ pub(crate) enum Commands {
         #[arg(long)]
         changed: bool,
         /// Run only specific check (fmt, clippy, test)
-        #[arg(long)]
-        only: Option<String>,
+        #[arg(long, value_enum)]
+        only: Option<GateOnly>,
     },
+    /// Check hl7v2 feature combinations compile and test-compile
+    CheckFeatures,
     /// Fix formatting and common clippy issues
     LintFix,
     /// Setup development environment (git hooks, etc.)
