@@ -14,6 +14,14 @@ primary product graph.
 | crates.io publish policy | `hl7v2-python` is publishable only as a governed binding backend; backend publication requires a separate release receipt and does not make it the recommended Rust API |
 | TestPyPI workflow | `.github/workflows/python-testpypi.yml` |
 | GitHub environment | `testpypi` |
+| Built Linux wheel | `hl7v2-<version>-cp310-abi3-manylinux2014_x86_64.whl` (pinned manylinux2014 container; CI fails if the tag is not `manylinux*`) |
+| Upload action pin | `pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b` (v1.14.0) |
+
+Human-only UI steps (trusted publishers, environments, dry-run OIDC claims) are
+listed in
+[python-trusted-publishing-runbook.md](python-trusted-publishing-runbook.md).
+Artifact preparation and qualification are done in this repository; upload
+authorization is a human step and is not performed here.
 
 Do not publish `hl7v2-python` as part of TestPyPI proof. The primary Rust
 product graph remains `hl7v2`, `hl7v2-server`, and `hl7v2-cli`. Rust users

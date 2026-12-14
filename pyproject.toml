@@ -8,19 +8,33 @@ dynamic = ["version"]
 description = "Python package for HL7v2 parsing, validation, and evidence workflows backed by Rust."
 readme = "crates/hl7v2-python/README.md"
 requires-python = ">=3.10"
-license = { text = "AGPL-3.0-or-later" }
+license = "AGPL-3.0-or-later"
+license-files = ["LICENSE"]
 authors = [
     { name = "EffortlessMetrics", email = "team@effortlessmetrics.com" },
 ]
 keywords = ["hl7", "healthcare", "parser", "validator"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
+    "Intended Audience :: Developers",
+    "Intended Audience :: Healthcare Industry",
+    "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Rust",
+    "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 
 [project.urls]
 Homepage = "https://github.com/EffortlessMetrics/hl7v2-rs"
 Repository = "https://github.com/EffortlessMetrics/hl7v2-rs"
+Documentation = "https://github.com/EffortlessMetrics/hl7v2-rs/blob/main/docs/guides/python-evidence-workflow.md"
+Changelog = "https://github.com/EffortlessMetrics/hl7v2-rs/blob/main/CHANGELOG.md"
+Issues = "https://github.com/EffortlessMetrics/hl7v2-rs/issues"
 
 [tool.maturin]
 manifest-path = "crates/hl7v2-python/Cargo.toml"

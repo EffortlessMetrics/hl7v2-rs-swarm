@@ -9173,6 +9173,11 @@ const HL7V2_PYTHON_CRATE_DESCRIPTION: &str =
     "PyO3 extension crate backing the Python hl7v2 package. Rust users should depend on hl7v2.";
 const PYTHON_RELEASE_RUST_TOOLCHAIN: &str = "1.95.0";
 const PYTHON_WHEELS_WORKFLOW_PATH: &str = ".github/workflows/python-wheels.yml";
+// Trusted Publishing is upload authorization. Pin the upload action to an
+// immutable commit so a retagged action cannot change what runs with
+// `id-token: write`. Bump the SHA and this constant together.
+const PYTHON_PUBLISH_ACTION: &str = "pypa/gh-action-pypi-publish";
+const PYTHON_PUBLISH_ACTION_SHA: &str = "cef221092ed1bacb1cc03d23a2d87d1d172e277b"; // v1.14.0
 
 fn check_python_publish_policy() -> Result<()> {
     println!("🔎 Checking Python publish policy...");
@@ -10000,11 +10005,11 @@ fn ensure_python_publish_job(
             policy.path
         ));
     }
-    ensure_yaml_string(
+    ensure_action_pinned_to_commit_sha(
         publish,
         policy.path,
-        "uses",
-        "pypa/gh-action-pypi-publish@v1.14.0",
+        PYTHON_PUBLISH_ACTION,
+        PYTHON_PUBLISH_ACTION_SHA,
     )?;
     let publish_with = yaml_child_mapping(publish, policy.path, "with")?;
     ensure_yaml_string(publish_with, policy.path, "packages-dir", "dist/")?;
@@ -10151,6 +10156,22 @@ fn yaml_mapping_string<'a>(
     yaml_mapping_value(mapping, context, key)?
         .as_str()
         .ok_or_else(|| anyhow!("{context} `{key}` must be a string"))
+}
+
+fn ensure_action_pinned_to_commit_sha(
+    mapping: &serde_yaml::Mapping,
+    context: &str,
+    action: &str,
+    expected_sha: &str,
+) -> Result<()> {
+    let uses = yaml_mapping_string(mapping, context, "uses")?;
+    let expected = format!("{action}@{expected_sha}");
+    if uses != expected {
+        return Err(anyhow!(
+            "{context} `uses` must pin `{action}` to commit SHA `{expected_sha}`, found `{uses}`"
+        ));
+    }
+    Ok(())
 }
 
 fn ensure_yaml_string(
@@ -14245,7 +14266,10 @@ bindings = "pyo3"
             .first()
             .ok_or_else(|| anyhow!("expected at least one Python publish workflow policy"))?;
         let workflow = read_policy_workflow_for_mutation(&root, policy)?;
-        let broken = workflow.replace("        if: ${{ inputs.publish_to_testpypi }}\n        uses: pypa/gh-action-pypi-publish@v1.14.0", "        uses: pypa/gh-action-pypi-publish@v1.14.0");
+        let gate_line = "        if: ${{ inputs.publish_to_testpypi }}";
+        let uses_line =
+            format!("        uses: {PYTHON_PUBLISH_ACTION}@{PYTHON_PUBLISH_ACTION_SHA} # v1.14.0");
+        let broken = workflow.replace(&format!("{gate_line}\n{uses_line}"), &uses_line);
         if broken == workflow {
             return Err(anyhow!("test setup should remove upload step condition"));
         }
@@ -14260,6 +14284,33 @@ bindings = "pyo3"
             {
                 Ok(())
             }
+            Err(err) => Err(anyhow!("unexpected python publish policy error: {err}")),
+        }
+    }
+
+    #[test]
+    fn python_publish_policy_rejects_tag_pinned_upload_action() -> Result<()> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or_else(|| anyhow!("xtask manifest should have a workspace parent"))?
+            .to_path_buf();
+        let policy = PYTHON_PUBLISH_WORKFLOWS
+            .first()
+            .ok_or_else(|| anyhow!("expected at least one Python publish workflow policy"))?;
+        let workflow = read_policy_workflow_for_mutation(&root, policy)?;
+        let sha_pin = format!("uses: {PYTHON_PUBLISH_ACTION}@{PYTHON_PUBLISH_ACTION_SHA}");
+        let broken = workflow.replace(&sha_pin, &format!("uses: {PYTHON_PUBLISH_ACTION}@v1.14.0"));
+        if broken == workflow {
+            return Err(anyhow!(
+                "test setup should replace the upload action SHA pin"
+            ));
+        }
+
+        match check_python_publish_workflow_text(policy, &broken) {
+            Ok(()) => Err(anyhow!(
+                "python publish policy should reject tag-pinned upload actions"
+            )),
+            Err(err) if err.to_string().contains("commit SHA") => Ok(()),
             Err(err) => Err(anyhow!("unexpected python publish policy error: {err}")),
         }
     }
@@ -14546,9 +14597,12 @@ bindings = "pyo3"
             .ok_or_else(|| anyhow!("expected at least one Python publish workflow policy"))?;
         let workflow = read_policy_workflow_for_mutation(&root, policy)?;
         let broken = workflow.replace(
-            "    timeout-minutes: 30\n    outputs:",
-            "    timeout-minutes: 30\n    permissions:\n      contents: read\n      id-token: write\n    outputs:",
+            "    timeout-minutes: 60\n    env:\n      MANYLINUX_IMAGE:",
+            "    timeout-minutes: 60\n    permissions:\n      contents: read\n      id-token: write\n    env:\n      MANYLINUX_IMAGE:",
         );
+        if broken == workflow {
+            return Err(anyhow!("test setup should add OIDC to a non-publish job"));
+        }
 
         match check_python_publish_workflow_text(policy, &broken) {
             Ok(()) => Err(anyhow!(
