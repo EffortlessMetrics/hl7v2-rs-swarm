@@ -3,7 +3,7 @@
 //! This module provides the `hl7v2 serve` subcommand functionality, supporting:
 //! - HTTP REST API server using Axum
 //! - gRPC server (optional, behind feature flag)
-//! - Graceful shutdown via Ctrl+C
+//! - Prompt shutdown via Ctrl+C (in-flight requests are not drained)
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -35,8 +35,8 @@ impl From<crate::ServerMode> for ServerMode {
 
 /// Run the server with the given configuration.
 ///
-/// This function starts the HTTP or gRPC server and handles graceful shutdown
-/// when Ctrl+C is pressed.
+/// This function starts the HTTP or gRPC server and stops promptly when
+/// Ctrl+C is pressed. Shutdown does not drain in-flight requests.
 pub async fn run_server(
     mode: &crate::ServerMode,
     port: u16,
@@ -74,7 +74,7 @@ async fn run_http_server(
     info!("    POST /hl7/parse   - Parse HL7 message");
     info!("    POST /hl7/validate - Validate HL7 message");
     info!("");
-    info!("Press Ctrl+C to shutdown gracefully");
+    info!("Press Ctrl+C to stop the server (in-flight requests are not drained)");
 
     // Run server with shutdown signal
     tokio::select! {
@@ -88,7 +88,7 @@ async fn run_http_server(
             }
         }
         _ = shutdown => {
-            info!("Shutdown signal received, stopping server...");
+            info!("Shutdown signal received, stopping server without draining in-flight requests...");
         }
     }
 
@@ -116,7 +116,7 @@ async fn run_grpc_server(
     info!("    CorpusSummarize, CorpusFingerprint, CorpusDiff");
     info!("    GenerateAck, Normalize, HealthCheck");
     info!("");
-    info!("Press Ctrl+C to shutdown gracefully");
+    info!("Press Ctrl+C to stop the server (in-flight requests are not drained)");
 
     tokio::select! {
         result = server.serve_grpc() => {

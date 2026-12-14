@@ -33,12 +33,16 @@ cargo run --bin hl7v2-server
 ### Environment Variables
 
 ```bash
-export BIND_ADDRESS="0.0.0.0:8080"        # Bind address (default: 127.0.0.1:8080)
-export HL7V2_MAX_CONCURRENT="100"         # Max concurrent requests (default: 100)
-export HL7V2_MAX_BODY_SIZE="1048576"      # Max body size in bytes (default: 1MB)
+export BIND_ADDRESS="0.0.0.0:8080"        # Bind address (default: 0.0.0.0:8080)
+export HL7V2_MAX_BODY_SIZE="10485760"     # Max body size in bytes (default: 10485760 = 10 MiB)
 export HL7V2_API_KEY="your-secret-key"    # API key for authentication (optional)
 export RUST_LOG="info"                    # Log level: trace, debug, info, warn, error
 ```
+
+Concurrency caps (100 global/connection/stream, 30 s timeout) are compiled
+in; per-IP fairness for exposed deployments comes from the ingress layer
+(see "Internet-Facing gRPC Requirements" below, which applies to HTTP
+through the same values).
 
 ## Docker Deployment
 
@@ -258,13 +262,15 @@ BIND_ADDRESS="0.0.0.0:8080"  # Listen on all interfaces
 ```
 
 **Concurrency Limiting:**
-```bash
-HL7V2_MAX_CONCURRENT="100"  # Max concurrent requests (see ADR-012)
-```
+
+Concurrency caps are compiled in (100 global, 100 per connection, 100 max
+streams, 30 s timeout) and are not environment-configurable. Per-IP
+fairness for exposed deployments comes from the ingress layer (see
+"Internet-Facing gRPC Requirements").
 
 **Request Limits:**
 ```bash
-HL7V2_MAX_BODY_SIZE="1048576"  # 1MB in bytes
+HL7V2_MAX_BODY_SIZE="10485760"  # 10 MiB in bytes (default)
 ```
 
 **Authentication (Optional):**
@@ -562,7 +568,7 @@ hey -n 10000 -c 100 -m POST \
 | Request throughput | ≥5000 req/s | Parse endpoint, 200-byte messages |
 | P50 latency | ≤10ms | Parse and validate |
 | P99 latency | ≤50ms | Parse and validate |
-| Memory per request | ≤1MB | Peak usage |
+| Memory per request | ≤10MB | Peak usage (bounded by the 10 MiB body cap) |
 | Concurrent requests | ≥100 | With 1 CPU, 512MB RAM |
 
 ## High Availability
@@ -678,8 +684,7 @@ docker stats hl7v2-server
 # Reduce max body size
 export HL7V2_MAX_BODY_SIZE="524288"  # 512KB
 
-# Reduce concurrency limit
-export HL7V2_MAX_CONCURRENT="50"
+# Concurrency caps are compiled in; shed load at the ingress/LB layer
 ```
 
 ### Debug Mode

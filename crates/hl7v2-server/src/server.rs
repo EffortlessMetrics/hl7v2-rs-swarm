@@ -188,14 +188,24 @@ impl ServerConfig {
     /// Build server configuration from supported environment variables.
     pub fn from_env() -> Result<Self> {
         let config_path = std::env::var_os("HL7V2_CONFIG").map(PathBuf::from);
-        Self::from_sources(
+        let mut config = Self::from_sources(
             config_path.as_deref(),
             std::env::var("BIND_ADDRESS").ok(),
             std::env::var("HL7V2_API_KEY").ok(),
             std::env::var("HL7V2_CORS_ALLOWED_ORIGINS").ok(),
             std::env::var_os("HL7V2_PROFILE_PATHS"),
             std::env::var_os("HL7V2_BUNDLE_OUTPUT_ROOT"),
-        )
+        )?;
+
+        if let Some(max_body_size) = std::env::var("HL7V2_MAX_BODY_SIZE").ok() {
+            config.max_body_size = max_body_size.parse::<usize>().map_err(|error| {
+                crate::Error::Config(format!(
+                    "HL7V2_MAX_BODY_SIZE must be a byte count, got {max_body_size:?}: {error}"
+                ))
+            })?;
+        }
+
+        Ok(config)
     }
 
     /// Build server configuration from explicit sources.
