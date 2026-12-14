@@ -14,6 +14,15 @@ RUN cargo build --release --locked -p hl7v2-server
 
 FROM debian:bookworm-slim AS runtime
 
+# Build provenance recorded inside the image itself. Override GIT_REVISION with
+# the receipted commit when building a release artifact:
+#   docker build --build-arg GIT_REVISION=$(git rev-parse HEAD) ...
+ARG GIT_REVISION=unknown
+LABEL org.opencontainers.image.title="hl7v2-server" \
+      org.opencontainers.image.source="https://github.com/EffortlessMetrics/hl7v2-rs" \
+      org.opencontainers.image.revision="${GIT_REVISION}" \
+      org.opencontainers.image.base.name="docker.io/library/debian:bookworm-slim"
+
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl \
     && rm -rf /var/lib/apt/lists/* \

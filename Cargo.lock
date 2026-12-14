@@ -4585,6 +4585,7 @@ dependencies = [
  "anyhow",
  "cargo_metadata",
  "clap",
+ "serde",
  "serde_json",
  "serde_yaml_ng",
  "toml",

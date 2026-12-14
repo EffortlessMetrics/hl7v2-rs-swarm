@@ -1,14 +1,23 @@
-# Digest-pinned deployment image example.
+# Digest-pinned image patch for infrastructure/k8s/deployment.yaml.
 #
-# Render this file before applying it. Kubernetes does not expand the shell
-# placeholder below; it exists so deployment proof cannot silently fall back to
-# a floating or version-only image reference.
+# This file is a strategic merge patch, not a standalone manifest: it only
+# replaces the sidecar container image, so it has no selector, probes, or env.
+# Applying it verbatim fails closed, which is the point - a version tag is never
+# allowed to stand in for a digest here.
 #
-# Example:
+# Preferred (renders, verifies, and fails closed on any mutable tag):
+#
+#   cargo run -p xtask -- record-image-digest --image hl7v2:2.0.0-local
+#   cargo run -p xtask -- render-digest-deployment \
+#     --repository ghcr.io/effortlessmetrics/hl7v2-rs
+#   kubectl apply -f target/deployment/deployment.digest.yaml
+#
+# Manual equivalent:
 #
 #   HL7V2_IMAGE_DIGEST='ghcr.io/effortlessmetrics/hl7v2-rs@sha256:<receipted-digest>'
-#   envsubst < infrastructure/k8s/deployment.digest.example.yaml > target/hl7v2-deployment.digest.yaml
-#   kubectl apply -f target/hl7v2-deployment.digest.yaml
+#   envsubst < infrastructure/k8s/deployment.digest.example.yaml > target/hl7v2-image.patch.yaml
+#   kubectl patch deployment hl7v2-server --type=strategic \
+#     --patch-file target/hl7v2-image.patch.yaml
 #
 # Do not replace the digest placeholder with a tag-only image in production
 # provenance receipts.
@@ -17,17 +26,9 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: hl7v2-server
-  labels:
-    app: hl7v2-server
-    version: v2.0.0
 spec:
   template:
-    metadata:
-      labels:
-        app: hl7v2-server
-        version: v2.0.0
     spec:
       containers:
       - name: hl7v2
         image: "${HL7V2_IMAGE_DIGEST:?set HL7V2_IMAGE_DIGEST to a digest-pinned hl7v2 image reference}"
-        imagePullPolicy: IfNotPresent
