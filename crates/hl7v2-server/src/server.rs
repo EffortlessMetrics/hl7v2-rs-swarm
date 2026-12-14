@@ -197,7 +197,7 @@ impl ServerConfig {
             std::env::var_os("HL7V2_BUNDLE_OUTPUT_ROOT"),
         )?;
 
-        if let Some(max_body_size) = std::env::var("HL7V2_MAX_BODY_SIZE").ok() {
+        if let Ok(max_body_size) = std::env::var("HL7V2_MAX_BODY_SIZE") {
             config.max_body_size = max_body_size.parse::<usize>().map_err(|error| {
                 crate::Error::Config(format!(
                     "HL7V2_MAX_BODY_SIZE must be a byte count, got {max_body_size:?}: {error}"
