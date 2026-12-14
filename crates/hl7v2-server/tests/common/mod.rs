@@ -14,7 +14,7 @@ use std::time::Instant;
 pub fn create_test_server() -> Server {
     let config = ServerConfig {
         bind_address: "127.0.0.1:0".to_string(), // Use random port for tests
-        max_body_size: 1024 * 1024,              // 1MB
+        max_body_size: 10 * 1024 * 1024,              // 1MB
         api_key: None,
         cors_allowed_origins: Default::default(),
         profile_paths: Vec::new(),
@@ -33,6 +33,7 @@ pub fn create_test_router() -> Router {
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,
+        max_body_size: 10 * 1024 * 1024,
         cors_allowed_origins: Default::default(),
         readiness_checks: ServerConfig::default().readiness_checks(),
         bundle_output_root: None,

@@ -62,6 +62,7 @@ mod tests {
         let recorder = PrometheusBuilder::new().build_recorder();
         let handle = recorder.handle();
         Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(handle),
             api_key: None,
@@ -302,7 +303,7 @@ reason = "synthetic dirty-corpus note is useful for support triage"
             .split('|')
             .nth(8)
             .expect("ACK MSH should include MSH-9");
-        assert_eq!(message_type, "ACK^ADT");
+        assert_eq!(message_type, "ACK^A01^ACK");
     }
 
     fn assert_parsed_ack_segments(parsed_ack: &ProtoMessage) {

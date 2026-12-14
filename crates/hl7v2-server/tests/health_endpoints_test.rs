@@ -189,6 +189,7 @@ async fn test_ready_endpoint_returns_ready_status() {
 async fn test_ready_endpoint_returns_503_when_startup_check_failed() {
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(hl7v2_server::AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,
@@ -242,6 +243,7 @@ async fn test_ready_endpoint_does_not_expose_configured_profile_path_when_not_re
     };
     let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
     let state = Arc::new(hl7v2_server::AppState {
+        max_body_size: 10 * 1024 * 1024,
         start_time: Instant::now(),
         metrics_handle: Arc::new(metrics_handle),
         api_key: None,

@@ -30,6 +30,7 @@ const OPENAPI_YAML: &str = include_str!(env!("HL7V2_OPENAPI_YAML"));
 
 /// Build the application router
 pub fn build_router(state: Arc<AppState>) -> Router {
+    let max_body_size = state.max_body_size;
     // Rate limit configuration: 100 requests per minute per IP
     let governor_conf = Arc::new(
         GovernorConfigBuilder::default()
@@ -85,6 +86,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/ready", get(ready_handler))
         .route("/metrics", get(metrics_handler))
         .nest("/hl7", api_routes)
+        .layer(axum::extract::DefaultBodyLimit::max(max_body_size))
         .with_state(state)
         // Middleware layers (bottom to top execution order)
         .layer(middleware::from_fn(metrics_middleware))
@@ -131,6 +133,7 @@ mod tests {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let api_key = deterministic_api_key(seed);
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: Some(api_key.clone()),
@@ -184,6 +187,7 @@ mod tests {
     async fn test_health_endpoint() {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: None,
@@ -221,6 +225,7 @@ mod tests {
     async fn test_parse_endpoint() {
         let metrics_handle = crate::metrics::init_metrics_recorder();
         let state = Arc::new(AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: None,

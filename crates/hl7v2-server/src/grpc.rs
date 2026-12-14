@@ -277,9 +277,8 @@ impl Hl7Service for Hl7ServiceImpl {
         let receipt = redact_message(&mut message, &req.redaction_policy)
             .map_err(|e| Status::invalid_argument(format!("Failed to redact HL7: {e}")))?;
         let redacted_hl7 = String::from_utf8(hl7v2::write(&message)).map_err(|error| {
-            Status::internal(format!(
-                "redacted message could not be encoded as UTF-8: {error}"
-            ))
+            tracing::warn!(error = %error, "redacted message could not be encoded");
+            Status::internal("redacted message could not be encoded")
         })?;
 
         let profile = hl7v2::load_profile_checked(&req.profile)
@@ -374,9 +373,8 @@ impl Hl7Service for Hl7ServiceImpl {
         let receipt = redact_message(&mut message, &req.redaction_policy)
             .map_err(|e| Status::invalid_argument(format!("Failed to redact HL7: {e}")))?;
         let redacted_hl7 = String::from_utf8(hl7v2::write(&message)).map_err(|error| {
-            Status::internal(format!(
-                "redacted message could not be encoded as UTF-8: {error}"
-            ))
+            tracing::warn!(error = %error, "redacted message could not be encoded");
+            Status::internal("redacted message could not be encoded")
         })?;
 
         let profile = hl7v2::load_profile_checked(&req.profile)
@@ -560,8 +558,10 @@ impl Hl7Service for Hl7ServiceImpl {
             _ => hl7v2::AckCode::AA,
         };
 
-        let ack_msg = hl7v2::ack(&message, ack_code)
-            .map_err(|e| Status::internal(format!("Failed to generate ACK: {}", e)))?;
+        let ack_msg = hl7v2::ack(&message, ack_code).map_err(|e| {
+            tracing::warn!(error = %e, "failed to generate ACK");
+            Status::internal("failed to generate ACK")
+        })?;
         let ack_bytes = hl7v2::write(&ack_msg);
         let proto_ack = proto::Message::from(ack_msg);
 
@@ -601,10 +601,16 @@ impl Hl7Service for Hl7ServiceImpl {
         &self,
         _request: Request<HealthCheckRequest>,
     ) -> Result<Response<HealthCheckResponse>, Status> {
+        let ready = self.state.ready_response().ready;
+        let status = if ready {
+            health_check_response::ServingStatus::Serving
+        } else {
+            health_check_response::ServingStatus::NotServing
+        };
         let response = HealthCheckResponse {
-            status: health_check_response::ServingStatus::Serving as i32,
+            status: status as i32,
             version: env!("CARGO_PKG_VERSION").to_string(),
-            uptime_seconds: 0,
+            uptime_seconds: self.state.start_time.elapsed().as_secs().cast_signed(),
         };
         Ok(Response::new(response))
     }
@@ -2120,7 +2126,10 @@ fn grpc_evidence_bundle_error(error: crate::evidence::EvidenceBundleError) -> St
             Status::invalid_argument(message)
         }
         crate::evidence::EvidenceBundleError::Conflict(message) => Status::already_exists(message),
-        crate::evidence::EvidenceBundleError::Io(message) => Status::unavailable(message),
+        crate::evidence::EvidenceBundleError::Io(message) => {
+            tracing::warn!(%message, "evidence bundle io failure");
+            Status::unavailable("bundle output is unavailable")
+        }
     }
 }
 
@@ -2139,7 +2148,10 @@ fn grpc_quarantine_evidence_error(error: crate::evidence::EvidenceBundleError) -
             Status::invalid_argument(message)
         }
         crate::evidence::EvidenceBundleError::Conflict(message) => Status::already_exists(message),
-        crate::evidence::EvidenceBundleError::Io(message) => Status::unavailable(message),
+        crate::evidence::EvidenceBundleError::Io(message) => {
+            tracing::warn!(%message, "quarantine output io failure");
+            Status::unavailable("quarantine output is unavailable")
+        }
     }
 }
 

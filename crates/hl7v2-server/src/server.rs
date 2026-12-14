@@ -31,6 +31,8 @@ pub struct AppState {
     pub metrics_handle: Arc<PrometheusHandle>,
     /// Optional API key for authentication
     pub api_key: Option<String>,
+    /// Maximum HTTP request body size in bytes
+    pub max_body_size: usize,
     /// CORS origin policy for browser clients
     pub cors_allowed_origins: CorsAllowedOrigins,
     /// Startup readiness checks.
@@ -498,6 +500,7 @@ impl Server {
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: config.api_key.clone(),
+            max_body_size: config.max_body_size,
             cors_allowed_origins: config.cors_allowed_origins.clone(),
             readiness_checks: config.readiness_checks(),
             bundle_output_root: config.bundle_output_root.clone(),
@@ -515,6 +518,11 @@ impl Server {
 
     /// Run the server
     pub async fn serve(self) -> Result<()> {
+        if self.config.api_key.is_none() {
+            tracing::warn!(
+                "No API key configured; HTTP API endpoints are unauthenticated. Set an API key before exposing this server."
+            );
+        }
         // Parse bind address
         let addr: SocketAddr = self
             .config
@@ -555,6 +563,11 @@ impl Server {
     ///
     /// This is primarily useful for tests that need an OS-assigned port.
     pub async fn serve_grpc_with_listener(self, listener: TcpListener) -> Result<()> {
+        if self.config.api_key.is_none() {
+            tracing::warn!(
+                "No API key configured; gRPC endpoints are unauthenticated. Set an API key before exposing this server."
+            );
+        }
         let addr = listener.local_addr()?;
         info!("gRPC server listening on {}", addr);
 
@@ -570,7 +583,17 @@ impl Server {
             },
         );
 
+        // NOTE: no per-IP rate limiter on the gRPC surface (HTTP uses a
+        // per-IP GovernorLayer in routes.rs). Global concurrency, per-connection
+        // and max-stream caps plus the request timeout and message-size caps
+        // above bound resource exhaustion; per-IP fairness for internet-facing
+        // gRPC deployments relies on ingress/LB rate limiting. Revisit with a
+        // per-IP token-bucket interceptor if gRPC is exposed without one.
         TonicServer::builder()
+            .layer(tower::limit::ConcurrencyLimitLayer::new(100))
+            .concurrency_limit_per_connection(100)
+            .max_concurrent_streams(100)
+            .timeout(std::time::Duration::from_secs(30))
             .add_service(service)
             .serve_with_incoming(TcpListenerStream::new(listener))
             .await

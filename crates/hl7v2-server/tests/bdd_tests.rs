@@ -57,6 +57,7 @@ impl ServerWorld {
     fn create_router(&self) -> Router {
         let metrics_handle = hl7v2_server::metrics::init_metrics_recorder();
         let state = Arc::new(hl7v2_server::server::AppState {
+            max_body_size: 10 * 1024 * 1024,
             start_time: Instant::now(),
             metrics_handle: Arc::new(metrics_handle),
             api_key: self.api_key.clone(),
