@@ -75,16 +75,73 @@ performed; no registry claim is made here.
   in `conformance_facade.rs`; the all-OBX test additionally asserts
   `OBX[1].5 != OBX[2].5` first so a broken indexer cannot pass vacuously.
 
-## Remaining blockers (unchanged)
+## Release candidate: `04dc2a6` (2026-12-14, tree clean)
 
-1. Commit the tree; re-run `gate --check`, `check-features`, workspace and
-   doc tests, and `cargo package --list` for all four publishable crates on
-   the clean tree (prior receipts used `--allow-dirty`).
-2. PyPI/TestPyPI Trusted Publisher setup plus wheel+sdist upload and
-   install-back (blocked on #563); sdist install-back is unproven.
-3. Nix flake evaluation, Docker image build/push, K8s apply (unproven here;
-   `nix` is not installed on this host).
-4. crates.io publish in dependency order, tag `v2.0.0`, GitHub release —
-   explicitly not authorized in this round.
-5. Debt paydown: the renewed clippy-debt/CI-lane receipts expire
-   2027-06-30 with original reasons; per-lane review evidence is still owed.
+Eleven local commits on `main` since `161b93c`, all building in sequence
+(commit subjects in `git log`; full list: core limits/ACK/profile API,
+server hardening, test-utils assertions/fixtures, e2e/CLI discovery, 2.0.0
+version + dep upgrades, xtask/policy, per-crate LICENSE, 2.0.0
+docs/migration/audit, debt elimination + audit sync, saturating timing +
+ExitCode + bounded casts + gate feature-matrix wiring, ingress docs +
+migration corrections, test-scaffold comment, `HL7V2_MAX_BODY_SIZE` env
+knob + shutdown honesty, guide corrections + binding `# Errors` docs,
+lint fix).
+
+SHA-pinned receipts (`target/rc-sha.txt`, `target/rc-gate.log`,
+`target/rc-workspace-test.log`):
+
+- `cargo run -p xtask -- gate --check` — exit 0 (fmt, clippy
+  `--all-targets`, lint/no-panic/file/evidence/doc-link/python/deployment
+  policies, test-compile, **and** the feature matrix, now wired into the
+  full gate).
+- `cargo test --workspace --all-features` — exit 0; 38 suites, every suite
+  `ok`, 0 failed in any suite.
+- `cargo package --list -p {hl7v2,hl7v2-server,hl7v2-cli,hl7v2-python}
+  --locked` (clean tree, no `--allow-dirty`) — `LICENSE` + `README` in all
+  four.
+- `cargo run -p xtask -- publish-dry-run --surface {primary,bindings,all-publishable} --workspace-patches` — all passed (order `hl7v2 →
+  hl7v2-server → hl7v2-cli`, bindings separate).
+- Python `python-local-wheel-proof` — passed (wheel
+  `hl7v2-2.0.0-cp310-abi3-win_amd64`, 3/3 smokes, fresh-venv API + PHI
+  no-leak checks green).
+- From-source loopback exercise — `/health` 200, `/ready` 200 (6/6 checks),
+  auth 401 without key, redaction byte-verified, 413 over 10 MiB, gRPC h2c
+  handshake at frame level, no-drain shutdown confirmed.
+- Downstream install + dual-crate probe — `cargo install --path`
+  succeeds, `hl7v2-cli 2.0.0` runs the guide workflow; consumer crates pass
+  on both path-dep 2.0.0 (constructors, exhaustive `MessageTooLarge` match)
+  and crates.io `=1.5.0` (old literals compile).
+
+Policy-exception disposition (not blanket acceptance): eliminated D1
+(python lint inheritance + 19 documented `# Errors`), D3 (saturating
+timing), D5 (stale grpc receipt), D6 usize casts + both cast receipts, D2
+(ExitCode main), unchecked-time receipt, dead sqlx ignore; narrowed L1
+metadata; synced nightly audit flags with security.yml; wired `xtask
+audit` to the same four ignores; short-fuse D4 decision receipt to
+2027-03-31. Retained scoped: generated-proto allows, remaining test/unwrap
+debt (still 2027-06-30, review owed), `CI_TODAY` + `--changed` + `--no-run`
+as documented local-only behavior. gRPC fairness: ingress requirements
+documented in DEPLOYMENT.md as the enforcement point; in-app per-IP
+interceptor remains a follow-up, not a release condition.
+
+## Remaining actions (credentials / infrastructure / decision only)
+
+1. **Credentials:** TestPyPI Trusted Publisher setup (#563, source repo,
+   stale since 2026-08) → TestPyPI upload + install-back → PyPI (gated in
+   workflow on same-SHA TestPyPI receipt) → crates.io publish in order
+   (`hl7v2`, then server, then cli; token required) → `v2.0.0` annotated
+   tag + GitHub release.
+2. **External infra:** manylinux pipeline (no `--compatibility` anywhere;
+   CI Ubuntu wheel tag unverified; add container/auditwheel step, validate
+   in CI) → Nix flake eval/build → Docker build/push + digest receipt →
+   K8s apply + smoke receipt → OIDC diagnostic run.
+3. **Unproven-but-scoped:** full gRPC RPC round-trip (no grpcurl/CLI
+   client), sdist install-back, `hl7v2-bench` `publish=false` re-confirm.
+4. **Decisions:** D4 config.rs wire-or-delete by 2027-03-31; gRPC in-app
+   interceptor follow-up; remaining 2027-06-30 debt review; file the three
+   proposed tracking issues (rate-limit, K8s/digest, debt burn-down);
+   `hl7v2` vs `hl7v2-cli` version-string naming (kept as-is; clap product
+   name, harmless).
+5. **Docs drift to watch:** first-10-minutes examples were corrected to
+   observed 2.0.0 behavior; any behavior change must update them (the
+   `xtask` guide-proof command covers execution, not example text).
