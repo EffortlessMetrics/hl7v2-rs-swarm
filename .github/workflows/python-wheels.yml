@@ -144,6 +144,11 @@ jobs:
               curl -sSf https://sh.rustup.rs -o /tmp/rustup.sh
               sh /tmp/rustup.sh -y --profile minimal --default-toolchain 1.95.0 --no-modify-path
               export PATH="/tmp/cargo/bin:$PATH"
+              # rust-toolchain.toml requests rustfmt+clippy; pinning the
+              # toolchain stops rustup from installing those components
+              # on-demand during `cargo metadata` (which fails on the
+              # pre-existing cargo-fmt proxy in this image).
+              export RUSTUP_TOOLCHAIN=1.95.0
               /opt/python/cp313-cp313/bin/python -m pip install --quiet --upgrade pip "maturin==1.13.1"
               cd /src
               /opt/python/cp313-cp313/bin/python -m maturin build --release --out dist \
