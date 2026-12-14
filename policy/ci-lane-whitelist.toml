@@ -72,7 +72,6 @@ failure_mode = "MSRV regression reaches main undetected."
 proof_obligation = "Run cargo check --workspace --all-features on Rust 1.95."
 evidence = ["job logs"]
 allowed_triggers = ["pull_request", "push", "merge_group"]
-duplicate_of = ["fast_checks"]
 review_after = "2026-06-09"
 expires = "2027-06-30"
 

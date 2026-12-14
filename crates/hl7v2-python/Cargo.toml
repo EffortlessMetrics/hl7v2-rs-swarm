@@ -31,3 +31,6 @@ pyo3 = { version = "0.30", features = ["extension-module", "abi3-py310"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_yaml = { workspace = true }
+
+[lints]
+workspace = true

@@ -10,13 +10,6 @@ schema = 1
 # expires = "2026-07-01"
 
 [[debt]]
-lint = "workspace-lints-inheritance"
-path = "crates/hl7v2-python/Cargo.toml"
-owner = "EffortlessMetrics"
-reason = "Python binding crate is staged for workspace lint inheritance after PyO3 packaging remains isolated from this policy infrastructure PR."
-expires = "2027-06-30"
-
-[[debt]]
 lint = "clippy::unwrap_used"
 path = "crates/hl7v2-server/tests"
 owner = "EffortlessMetrics"
@@ -87,20 +80,6 @@ reason = "Pre-existing CLI config module uses legacy allow attributes for staged
 expires = "2027-06-30"
 
 [[debt]]
-lint = "clippy::exit"
-path = "crates/hl7v2-cli/src/main.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI command error exits should be routed through typed command results after policy lands."
-expires = "2027-06-30"
-
-[[debt]]
-lint = "clippy::unchecked_time_subtraction"
-path = "crates/hl7v2-cli/src/main.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing CLI report timing math needs saturating or checked duration helpers after policy lands."
-expires = "2027-06-30"
-
-[[debt]]
 lint = "clippy::uninlined_format_args"
 path = "crates/hl7v2-cli"
 owner = "EffortlessMetrics"
@@ -118,21 +97,14 @@ expires = "2027-06-30"
 lint = "dead_code"
 path = "crates/hl7v2-cli/src/config.rs"
 owner = "EffortlessMetrics"
-reason = "Configuration loading exists ahead of full CLI config wiring; integration cleanup is split from policy infrastructure."
-expires = "2027-06-30"
+reason = "DECISION OWED by 2027-03-31: config.rs (TOML/YAML loader + env overrides, tested but unwired; serve path uses hl7v2_server::ServerConfig and documents HL7V2_CONFIG, not this module) must be either wired to a --config flag or deleted with config.example.toml; see docs/audits/2-0-0-release-readiness-2026-12-14.md."
+expires = "2027-03-31"
 
 [[debt]]
 lint = "dead_code"
 path = "crates/hl7v2-cli/src/monitor.rs"
 owner = "EffortlessMetrics"
 reason = "Metric lookup helper is retained for CLI reporting expansion but is not wired yet."
-expires = "2027-06-30"
-
-[[debt]]
-lint = "dead_code"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "gRPC service state is retained for runtime parity and future streaming support."
 expires = "2027-06-30"
 
 [[debt]]
@@ -154,20 +126,6 @@ lint = "clippy::allow_attributes_without_reason"
 path = "crates/hl7v2-server/src/grpc.rs"
 owner = "EffortlessMetrics"
 reason = "Generated tonic/prost code contains upstream lint attributes; generated-code policy needs a dedicated follow-up."
-expires = "2027-06-30"
-
-[[debt]]
-lint = "clippy::cast_possible_truncation"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing gRPC summary and enum conversions need bounded conversion helpers after policy lands."
-expires = "2027-06-30"
-
-[[debt]]
-lint = "clippy::cast_possible_wrap"
-path = "crates/hl7v2-server/src/grpc.rs"
-owner = "EffortlessMetrics"
-reason = "Pre-existing gRPC summary and enum conversions need bounded conversion helpers after policy lands."
 expires = "2027-06-30"
 
 [[debt]]
