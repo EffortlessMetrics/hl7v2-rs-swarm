@@ -35,6 +35,7 @@ cargo run --bin hl7v2-server
 ```bash
 export BIND_ADDRESS="0.0.0.0:8080"        # Bind address (default: 0.0.0.0:8080)
 export HL7V2_MAX_BODY_SIZE="10485760"     # Max body size in bytes (default: 10485760 = 10 MiB)
+export HL7V2_SHUTDOWN_TIMEOUT_SECS="25"   # Graceful drain window before forced abort (default: 25)
 export HL7V2_API_KEY="your-secret-key"    # API key for authentication (optional)
 export RUST_LOG="info"                    # Log level: trace, debug, info, warn, error
 ```
@@ -273,6 +274,34 @@ fairness for exposed deployments comes from the ingress layer (see
 HL7V2_MAX_BODY_SIZE="10485760"  # 10 MiB in bytes (default)
 ```
 
+**Graceful Shutdown:**
+
+SIGTERM/SIGINT (CTRL_C on Windows) start a bounded drain instead of an
+immediate process exit:
+
+1. The HTTP/gRPC listener stops accepting new connections.
+2. In-flight HTTP requests and accepted gRPC calls may finish. `/ready`
+   returns HTTP 503 (`ready: false`, with a failing `shutdown` check) on
+   connections that are still open, so load balancers stop routing new work.
+   `/health` keeps reporting liveness so Kubernetes does not restart the pod
+   during the drain.
+3. When `HL7V2_SHUTDOWN_TIMEOUT_SECS` (default `25`) elapses, anything still
+   running is aborted. HTTP handlers are cancelled and receive a 503; open
+   gRPC streams are terminated. The process then exits.
+
+The gRPC `HealthCheck` RPC reports startup readiness, not the HTTP drain flag;
+new gRPC connections are refused once the signal arrives, and accepted RPCs are
+drained under the same deadline.
+
+The drain window is counted from the signal, not from the last request. Set
+the timeout so the platform's own stop deadline is longer than the drain
+window; otherwise the platform SIGKILLs the process before the server can
+finish draining.
+
+```bash
+HL7V2_SHUTDOWN_TIMEOUT_SECS="25"  # positive integer seconds, default 25
+```
+
 **Authentication (Optional):**
 ```bash
 HL7V2_API_KEY="your-secret-api-key-here"
@@ -411,6 +440,38 @@ readinessProbe:
   timeoutSeconds: 3
   failureThreshold: 2
 ```
+
+**Termination Grace Period:**
+
+`terminationGracePeriodSeconds` must exceed the shutdown drain window plus
+time for endpoint removal and process exit. With the default 25 second drain,
+use at least 40 seconds:
+
+```yaml
+spec:
+  template:
+    spec:
+      terminationGracePeriodSeconds: 40
+      containers:
+      - name: hl7v2-server
+        env:
+        - name: HL7V2_SHUTDOWN_TIMEOUT_SECS
+          value: "25"
+        lifecycle:
+          preStop:
+            exec:
+              command: ["sleep", "5"]  # let the endpoints controller withdraw the pod
+```
+
+The readiness probe already fails as soon as the drain starts, but a short
+`preStop` sleep is still worth keeping so kube-proxy and ingress have time to
+stop sending new connections before SIGTERM reaches the process. If you raise
+`HL7V2_SHUTDOWN_TIMEOUT_SECS`, raise `terminationGracePeriodSeconds` by at
+least the same amount.
+
+For Docker, do the same with `docker run --stop-timeout 40` or Compose
+`stop_grace_period: 40s`; the default Docker stop timeout is 10 seconds, which
+would SIGKILL the container before a 25 second drain completes.
 
 ## Security
 

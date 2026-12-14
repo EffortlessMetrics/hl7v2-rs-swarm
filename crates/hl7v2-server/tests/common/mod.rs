@@ -22,6 +22,7 @@ pub fn create_test_server() -> Server {
         bundle_output_root: None,
         ack_policy: Default::default(),
         quarantine: Default::default(),
+        shutdown_timeout: hl7v2_server::server::DEFAULT_SHUTDOWN_TIMEOUT,
     };
     Server::new(config)
 }

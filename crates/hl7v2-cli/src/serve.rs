@@ -3,17 +3,17 @@
 //! This module provides the `hl7v2 serve` subcommand functionality, supporting:
 //! - HTTP REST API server using Axum
 //! - gRPC server (optional, behind feature flag)
-//! - Prompt shutdown via Ctrl+C (in-flight requests are not drained)
+//! - Bounded graceful shutdown on SIGTERM/SIGINT (CTRL_C on Windows): stop
+//!   accepting new connections, drain in-flight work until
+//!   `HL7V2_SHUTDOWN_TIMEOUT_SECS` (default 25 seconds) elapses, then abort
+//!   whatever is left.
 
 use std::ffi::OsString;
 use std::path::Path;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use tracing::{error, info};
 
-use hl7v2_server::{Server, ServerConfig};
+use hl7v2_server::{Server, ServerConfig, shutdown_signal};
 
 /// Server mode from CLI
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -35,8 +35,10 @@ impl From<crate::ServerMode> for ServerMode {
 
 /// Run the server with the given configuration.
 ///
-/// This function starts the HTTP or gRPC server and stops promptly when
-/// Ctrl+C is pressed. Shutdown does not drain in-flight requests.
+/// This function starts the HTTP or gRPC server. SIGTERM/SIGINT (CTRL_C on
+/// Windows) stops new connections, drains in-flight work up to
+/// `HL7V2_SHUTDOWN_TIMEOUT_SECS` (default 25 seconds), and then aborts
+/// anything still running.
 pub async fn run_server(
     mode: &crate::ServerMode,
     port: u16,
@@ -59,14 +61,14 @@ async fn run_http_server(
 ) -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting HL7 v2 HTTP server on {}", bind_address);
 
-    // Create shutdown signal
-    let shutdown = setup_shutdown_signal();
-
-    let server = build_server_from_cli_args(bind_address, max_body_size)?;
+    let config = server_config_from_cli_args(bind_address, max_body_size)?;
+    let shutdown_secs = config.shutdown_timeout.as_secs();
+    let server = Server::new(config);
 
     info!("Server configuration:");
     info!("  Bind address: {}", bind_address);
     info!("  Max body size: {} bytes", max_body_size);
+    info!("  Graceful shutdown deadline: {}s", shutdown_secs);
     info!("  Endpoints:");
     info!("    GET  /health  - Health check");
     info!("    GET  /ready   - Readiness check");
@@ -74,25 +76,16 @@ async fn run_http_server(
     info!("    POST /hl7/parse   - Parse HL7 message");
     info!("    POST /hl7/validate - Validate HL7 message");
     info!("");
-    info!("Press Ctrl+C to stop the server (in-flight requests are not drained)");
+    info!("Press Ctrl+C to stop the server (bounded graceful drain)");
 
-    // Run server with shutdown signal
-    tokio::select! {
-        result = server.serve() => {
-            match result {
-                Ok(()) => info!("Server shutdown normally"),
-                Err(e) => {
-                    error!("Server error: {}", e);
-                    return Err(e.into());
-                }
-            }
-        }
-        _ = shutdown => {
-            info!("Shutdown signal received, stopping server without draining in-flight requests...");
+    match server.serve_with_shutdown(shutdown_signal()).await {
+        Ok(()) => info!("Server stopped after graceful shutdown"),
+        Err(e) => {
+            error!("Server error: {}", e);
+            return Err(e.into());
         }
     }
 
-    info!("Server stopped");
     Ok(())
 }
 
@@ -103,12 +96,14 @@ async fn run_grpc_server(
 ) -> Result<(), Box<dyn std::error::Error>> {
     info!("Starting HL7 v2 gRPC server on {}", bind_address);
 
-    let shutdown = setup_shutdown_signal();
-    let server = build_server_from_cli_args(bind_address, max_body_size)?;
+    let config = server_config_from_cli_args(bind_address, max_body_size)?;
+    let shutdown_secs = config.shutdown_timeout.as_secs();
+    let server = Server::new(config);
 
     info!("Server configuration:");
     info!("  Bind address: {}", bind_address);
     info!("  Transport: gRPC");
+    info!("  Graceful shutdown deadline: {}s", shutdown_secs);
     info!("  RPCs:");
     info!("    Parse, ParseStream, Validate, ProfileLint, ProfileExplain, ProfileTest");
     info!("    ValidateRedacted (redaction receipt and configured quarantine output)");
@@ -116,33 +111,17 @@ async fn run_grpc_server(
     info!("    CorpusSummarize, CorpusFingerprint, CorpusDiff");
     info!("    GenerateAck, Normalize, HealthCheck");
     info!("");
-    info!("Press Ctrl+C to stop the server (in-flight requests are not drained)");
+    info!("Press Ctrl+C to stop the server (bounded graceful drain)");
 
-    tokio::select! {
-        result = server.serve_grpc() => {
-            match result {
-                Ok(()) => info!("gRPC server shutdown normally"),
-                Err(e) => {
-                    error!("gRPC server error: {}", e);
-                    return Err(e.into());
-                }
-            }
-        }
-        _ = shutdown => {
-            info!("Shutdown signal received, stopping gRPC server...");
+    match server.serve_grpc_with_shutdown(shutdown_signal()).await {
+        Ok(()) => info!("gRPC server stopped after graceful shutdown"),
+        Err(e) => {
+            error!("gRPC server error: {}", e);
+            return Err(e.into());
         }
     }
 
-    info!("gRPC server stopped");
     Ok(())
-}
-
-fn build_server_from_cli_args(
-    bind_address: &str,
-    max_body_size: usize,
-) -> Result<Server, Box<dyn std::error::Error>> {
-    let config = server_config_from_cli_args(bind_address, max_body_size)?;
-    Ok(Server::new(config))
 }
 
 fn server_config_from_cli_args(
@@ -184,7 +163,11 @@ fn server_config_from_cli_sources(
         sources.profile_paths,
         sources.bundle_output_root,
     )?;
-    Ok(apply_cli_server_args(config, bind_address, max_body_size))
+    let mut config = apply_cli_server_args(config, bind_address, max_body_size);
+    if let Some(shutdown_timeout) = hl7v2_server::server::shutdown_timeout_from_env()? {
+        config.shutdown_timeout = shutdown_timeout;
+    }
+    Ok(config)
 }
 
 fn apply_cli_server_args(
@@ -195,32 +178,6 @@ fn apply_cli_server_args(
     config.bind_address = bind_address.to_string();
     config.max_body_size = max_body_size;
     config
-}
-
-/// Setup Ctrl+C shutdown signal handler.
-fn setup_shutdown_signal() -> impl std::future::Future<Output = ()> {
-    let shutdown = Arc::new(AtomicBool::new(false));
-    let shutdown_clone = shutdown.clone();
-
-    // Set up Ctrl+C handler
-    tokio::spawn(async move {
-        match tokio::signal::ctrl_c().await {
-            Ok(()) => {
-                info!("Ctrl+C received, initiating graceful shutdown...");
-                shutdown_clone.store(true, Ordering::SeqCst);
-            }
-            Err(e) => {
-                error!("Failed to listen for Ctrl+C: {}", e);
-            }
-        }
-    });
-
-    // Return future that completes when shutdown is triggered
-    async move {
-        while !shutdown.load(Ordering::SeqCst) {
-            tokio::time::sleep(Duration::from_millis(100)).await;
-        }
-    }
 }
 
 #[cfg(test)]

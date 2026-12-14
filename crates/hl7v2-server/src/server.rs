@@ -8,19 +8,35 @@ use crate::{
     grpc::{Hl7ServiceImpl, proto::hl7_service_server::Hl7ServiceServer},
     routes::build_router,
 };
+use axum::{
+    Json, Router,
+    extract::{Request, State},
+    http::StatusCode,
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
+};
 use metrics_exporter_prometheus::PrometheusHandle;
 use serde::{Deserialize, Serialize};
 use std::ffi::OsString;
 use std::fs;
+use std::future::{Future, IntoFuture};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 use subtle::ConstantTimeEq;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 use tokio_stream::wrappers::TcpListenerStream;
 use tonic::transport::Server as TonicServer;
-use tracing::info;
+use tracing::{info, warn};
+
+/// Default graceful shutdown deadline: stop accepting immediately, then allow
+/// in-flight HTTP requests and gRPC calls this long before aborting them.
+///
+/// Overridable with `HL7V2_SHUTDOWN_TIMEOUT_SECS`.
+pub const DEFAULT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(25);
 
 /// Application state shared across handlers
 #[derive(Clone)]
@@ -115,6 +131,10 @@ pub struct ServerConfig {
     pub ack_policy: AckPolicyConfig,
     /// Quarantine output policy for failed redacted validation.
     pub quarantine: QuarantineConfig,
+    /// Maximum time to drain in-flight work after a shutdown signal before
+    /// the transport is aborted. Defaults to [`DEFAULT_SHUTDOWN_TIMEOUT`]
+    /// (25 seconds).
+    pub shutdown_timeout: Duration,
 }
 
 impl Default for ServerConfig {
@@ -129,6 +149,7 @@ impl Default for ServerConfig {
             bundle_output_root: None,
             ack_policy: AckPolicyConfig::default(),
             quarantine: QuarantineConfig::default(),
+            shutdown_timeout: DEFAULT_SHUTDOWN_TIMEOUT,
         }
     }
 }
@@ -155,6 +176,8 @@ pub struct PublicServerConfig {
     pub ack_policy: AckPolicyConfig,
     /// Sanitized quarantine output policy.
     pub quarantine: PublicQuarantineConfig,
+    /// Graceful shutdown deadline in seconds.
+    pub shutdown_timeout_secs: u64,
 }
 
 /// Sanitized CORS origin policy for printed config.
@@ -203,6 +226,10 @@ impl ServerConfig {
                     "HL7V2_MAX_BODY_SIZE must be a byte count, got {max_body_size:?}: {error}"
                 ))
             })?;
+        }
+
+        if let Some(shutdown_timeout) = shutdown_timeout_from_env()? {
+            config.shutdown_timeout = shutdown_timeout;
         }
 
         Ok(config)
@@ -298,6 +325,7 @@ impl ServerConfig {
                 write_report: self.quarantine.write_report,
                 write_bundle: self.quarantine.write_bundle,
             },
+            shutdown_timeout_secs: self.shutdown_timeout.as_secs(),
         }
     }
 
@@ -327,6 +355,38 @@ impl ServerConfig {
 
         checks
     }
+}
+
+/// Parse `HL7V2_SHUTDOWN_TIMEOUT_SECS` without mutating global state.
+///
+/// Returns `Ok(None)` when the variable is unset. An empty, non-numeric, or
+/// zero value is a configuration error so a typo cannot silently disable the
+/// drain window.
+pub fn shutdown_timeout_from_env() -> Result<Option<Duration>> {
+    match std::env::var("HL7V2_SHUTDOWN_TIMEOUT_SECS") {
+        Ok(value) => parse_shutdown_timeout(&value).map(Some),
+        Err(std::env::VarError::NotPresent) => Ok(None),
+        Err(error) => Err(crate::Error::Config(format!(
+            "HL7V2_SHUTDOWN_TIMEOUT_SECS is not valid unicode: {error}"
+        ))),
+    }
+}
+
+fn parse_shutdown_timeout(value: &str) -> Result<Duration> {
+    let seconds = value.trim().parse::<u64>().map_err(|error| {
+        crate::Error::Config(format!(
+            "HL7V2_SHUTDOWN_TIMEOUT_SECS must be a whole number of seconds, got {value:?}: {error}"
+        ))
+    })?;
+
+    if seconds == 0 {
+        return Err(crate::Error::Config(
+            "HL7V2_SHUTDOWN_TIMEOUT_SECS must be greater than zero; use a positive drain window"
+                .to_string(),
+        ));
+    }
+
+    Ok(Duration::from_secs(seconds))
 }
 
 fn split_profile_paths(paths: OsString) -> Vec<String> {
@@ -526,39 +586,30 @@ impl Server {
         ServerBuilder::new()
     }
 
-    /// Run the server
+    /// Run the HTTP server until a process shutdown signal is received.
+    ///
+    /// SIGTERM/SIGINT are handled on Unix; CTRL_C is handled on Windows. See
+    /// [`Server::serve_with_shutdown`] for the drain behavior.
     pub async fn serve(self) -> Result<()> {
+        self.serve_with_shutdown(shutdown_signal()).await
+    }
+
+    /// Run the HTTP server with a caller-provided shutdown future.
+    ///
+    /// When the future resolves the listener stops accepting new connections,
+    /// `/ready` reports 503 on connections that are still open, and in-flight
+    /// requests may finish until [`ServerConfig::shutdown_timeout`] elapses.
+    /// Requests still running at the deadline are aborted.
+    pub async fn serve_with_shutdown<F>(self, shutdown: F) -> Result<()>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         if self.config.api_key.is_none() {
-            tracing::warn!(
+            warn!(
                 "No API key configured; HTTP API endpoints are unauthenticated. Set an API key before exposing this server."
             );
         }
-        // Parse bind address
-        let addr: SocketAddr = self
-            .config
-            .bind_address
-            .parse()
-            .map_err(|e| crate::Error::Config(format!("Invalid bind address: {}", e)))?;
 
-        // Create TCP listener
-        let listener = TcpListener::bind(&addr).await?;
-        info!("Server listening on {}", addr);
-
-        // Build router
-        let app = build_router(self.state);
-
-        // Serve
-        axum::serve(
-            listener,
-            app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-        )
-        .await?;
-
-        Ok(())
-    }
-
-    /// Run the gRPC server.
-    pub async fn serve_grpc(self) -> Result<()> {
         let addr: SocketAddr = self
             .config
             .bind_address
@@ -566,15 +617,124 @@ impl Server {
             .map_err(|error| crate::Error::Config(format!("Invalid bind address: {error}")))?;
 
         let listener = TcpListener::bind(&addr).await?;
-        self.serve_grpc_with_listener(listener).await
+        self.serve_with_listener_and_shutdown(listener, shutdown)
+            .await
     }
 
-    /// Run the gRPC server using an already-bound listener.
+    /// Run the HTTP server on an already-bound listener with a caller-provided
+    /// shutdown future.
+    ///
+    /// This is primarily useful for tests that need an OS-assigned port.
+    pub async fn serve_with_listener_and_shutdown<F>(
+        self,
+        listener: TcpListener,
+        shutdown: F,
+    ) -> Result<()>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let addr = listener.local_addr()?;
+        info!("Server listening on {}", addr);
+
+        let shutdown_timeout = self.config.shutdown_timeout;
+        let drain = DrainState::new();
+        let app = with_drain(build_router(self.state), drain.clone());
+        let (graceful, deadline) = shutdown_pair(shutdown, shutdown_timeout);
+
+        let drain_for_deadline = drain.clone();
+        let deadline = async move {
+            deadline.await;
+            let forced_aborts = drain_for_deadline.in_flight();
+            drain_for_deadline.begin_abort();
+            warn!(
+                deadline_secs = shutdown_timeout.as_secs(),
+                forced_aborts,
+                "HTTP shutdown deadline elapsed; aborting remaining in-flight requests"
+            );
+        };
+
+        let drain_for_signal = drain.clone();
+        let graceful = async move {
+            graceful.await;
+            drain_for_signal.begin_drain();
+            info!(
+                deadline_secs = shutdown_timeout.as_secs(),
+                in_flight_requests = drain_for_signal.in_flight(),
+                "Graceful shutdown started; stopped accepting new HTTP connections and draining in-flight requests"
+            );
+        };
+
+        let serve = axum::serve(
+            listener,
+            app.into_make_service_with_connect_info::<SocketAddr>(),
+        )
+        .with_graceful_shutdown(graceful)
+        .into_future();
+
+        tokio::pin!(serve);
+        tokio::select! {
+            result = &mut serve => {
+                result?;
+                if drain.is_draining() {
+                    info!("HTTP drain complete; accepted requests finished before the deadline");
+                }
+            }
+            _ = deadline => {
+                // The deadline future already logged the forced-abort count
+                // and signalled the drain middleware to cancel handlers.
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Run the gRPC server until a process shutdown signal is received.
+    pub async fn serve_grpc(self) -> Result<()> {
+        self.serve_grpc_with_shutdown(shutdown_signal()).await
+    }
+
+    /// Run the gRPC server with a caller-provided shutdown future.
+    pub async fn serve_grpc_with_shutdown<F>(self, shutdown: F) -> Result<()>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        let addr: SocketAddr = self
+            .config
+            .bind_address
+            .parse()
+            .map_err(|error| crate::Error::Config(format!("Invalid bind address: {error}")))?;
+
+        let listener = TcpListener::bind(&addr).await?;
+        self.serve_grpc_with_listener_and_shutdown(listener, shutdown)
+            .await
+    }
+
+    /// Run the gRPC server using an already-bound listener and the process
+    /// shutdown signal.
     ///
     /// This is primarily useful for tests that need an OS-assigned port.
     pub async fn serve_grpc_with_listener(self, listener: TcpListener) -> Result<()> {
+        self.serve_grpc_with_listener_and_shutdown(listener, shutdown_signal())
+            .await
+    }
+
+    /// Run the gRPC server using an already-bound listener and a caller-provided
+    /// shutdown future.
+    ///
+    /// Tonic stops accepting new connections when the future resolves, then
+    /// waits for accepted RPCs. Any RPC still running at
+    /// [`ServerConfig::shutdown_timeout`] is aborted, including long-lived
+    /// server-streaming RPCs.
+    pub async fn serve_grpc_with_listener_and_shutdown<F>(
+        self,
+        listener: TcpListener,
+        shutdown: F,
+    ) -> Result<()>
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
         if self.config.api_key.is_none() {
-            tracing::warn!(
+            warn!(
                 "No API key configured; gRPC endpoints are unauthenticated. Set an API key before exposing this server."
             );
         }
@@ -599,17 +759,251 @@ impl Server {
         // above bound resource exhaustion; per-IP fairness for internet-facing
         // gRPC deployments relies on ingress/LB rate limiting. Revisit with a
         // per-IP token-bucket interceptor if gRPC is exposed without one.
-        TonicServer::builder()
+        let shutdown_timeout = self.config.shutdown_timeout;
+        let (graceful, deadline) = shutdown_pair(shutdown, shutdown_timeout);
+        let drain_started = Arc::new(AtomicBool::new(false));
+        let drain_for_signal = drain_started.clone();
+        let graceful = async move {
+            graceful.await;
+            drain_for_signal.store(true, Ordering::SeqCst);
+            info!(
+                deadline_secs = shutdown_timeout.as_secs(),
+                "gRPC graceful shutdown started; stopped accepting new connections"
+            );
+        };
+
+        let serve = TonicServer::builder()
             .layer(tower::limit::ConcurrencyLimitLayer::new(100))
             .concurrency_limit_per_connection(100)
             .max_concurrent_streams(100)
-            .timeout(std::time::Duration::from_secs(30))
+            .timeout(Duration::from_secs(30))
             .add_service(service)
-            .serve_with_incoming(TcpListenerStream::new(listener))
-            .await
-            .map_err(|error| crate::Error::Internal(format!("gRPC server error: {error}")))?;
+            .serve_with_incoming_shutdown(TcpListenerStream::new(listener), graceful);
+
+        tokio::pin!(serve);
+        tokio::select! {
+            result = &mut serve => {
+                result.map_err(|error| {
+                    crate::Error::Internal(format!("gRPC server error: {error}"))
+                })?;
+                if drain_started.load(Ordering::SeqCst) {
+                    info!("gRPC drain complete; accepted RPCs finished before the deadline");
+                }
+            }
+            _ = deadline => {
+                warn!(
+                    deadline_secs = shutdown_timeout.as_secs(),
+                    "gRPC shutdown deadline elapsed; aborting remaining RPCs including open streams"
+                );
+            }
+        }
 
         Ok(())
+    }
+}
+
+/// Tracks shutdown drain state and a cheap in-flight request count.
+#[derive(Clone)]
+pub struct DrainState {
+    draining: Arc<AtomicBool>,
+    in_flight: Arc<AtomicUsize>,
+    abort_tx: watch::Sender<bool>,
+    abort_rx: watch::Receiver<bool>,
+}
+
+impl DrainState {
+    /// Create drain state in the not-draining phase.
+    pub fn new() -> Self {
+        let (abort_tx, abort_rx) = watch::channel(false);
+        Self {
+            draining: Arc::new(AtomicBool::new(false)),
+            in_flight: Arc::new(AtomicUsize::new(0)),
+            abort_tx,
+            abort_rx,
+        }
+    }
+
+    /// Begin draining. `/ready` starts reporting not-ready immediately.
+    pub fn begin_drain(&self) {
+        self.draining.store(true, Ordering::SeqCst);
+    }
+
+    /// Whether draining has begun.
+    pub fn is_draining(&self) -> bool {
+        self.draining.load(Ordering::SeqCst)
+    }
+
+    /// Abort request handlers that are still running. Handlers observe this
+    /// through [`DrainState::wait_for_abort`], which the drain middleware races
+    /// against the inner router.
+    pub fn begin_abort(&self) {
+        let _sent = self.abort_tx.send(true);
+    }
+
+    /// Number of HTTP requests currently being handled.
+    pub fn in_flight(&self) -> usize {
+        self.in_flight.load(Ordering::SeqCst)
+    }
+
+    /// Resolve when [`DrainState::begin_abort`] is called (or immediately if it
+    /// already was).
+    pub fn wait_for_abort(&self) -> impl Future<Output = ()> + Send {
+        let mut abort_rx = self.abort_rx.clone();
+        async move {
+            if *abort_rx.borrow() {
+                return;
+            }
+            if abort_rx.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
+impl Default for DrainState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Wrap a router so readiness flips to 503 once draining begins and in-flight
+/// requests are counted for shutdown diagnostics.
+pub fn with_drain(router: Router, drain: DrainState) -> Router {
+    router.layer(middleware::from_fn_with_state(drain, drain_middleware))
+}
+
+async fn drain_middleware(
+    State(drain): State<DrainState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let _in_flight = InFlightGuard::new(drain.in_flight.clone());
+
+    if drain.is_draining() && request.uri().path() == "/ready" {
+        let response = ReadyResponse::from_checks(vec![ReadinessCheck::fail(
+            "shutdown",
+            "server is draining and not accepting new traffic",
+        )]);
+        return (StatusCode::SERVICE_UNAVAILABLE, Json(response)).into_response();
+    }
+
+    let aborted = drain.wait_for_abort();
+    tokio::pin!(aborted);
+
+    tokio::select! {
+        response = next.run(request) => response,
+        _ = &mut aborted => {
+            (StatusCode::SERVICE_UNAVAILABLE, "server is shutting down").into_response()
+        }
+    }
+}
+
+struct InFlightGuard(Arc<AtomicUsize>);
+
+impl InFlightGuard {
+    fn new(counter: Arc<AtomicUsize>) -> Self {
+        counter.fetch_add(1, Ordering::Relaxed);
+        Self(counter)
+    }
+}
+
+impl Drop for InFlightGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+/// Build the graceful-shutdown future and the hard-deadline future for one
+/// server.
+///
+/// Both futures wait for the caller's shutdown signal. The graceful future
+/// resolves as soon as the signal fires so the transport stops accepting new
+/// work; the deadline future resolves `timeout` after that same instant,
+/// regardless of how much work is still in flight.
+fn shutdown_pair<F>(
+    shutdown: F,
+    timeout: Duration,
+) -> (
+    impl Future<Output = ()> + Send,
+    impl Future<Output = ()> + Send,
+)
+where
+    F: Future<Output = ()> + Send + 'static,
+{
+    let (signal_tx, signal_rx) = watch::channel(false);
+
+    let signal_task = async move {
+        shutdown.await;
+        let _sent = signal_tx.send(true);
+    };
+    let _signal_task = tokio::spawn(signal_task);
+
+    let mut graceful_rx = signal_rx.clone();
+    let graceful = async move {
+        if !*graceful_rx.borrow() {
+            match graceful_rx.changed().await {
+                Ok(()) => {}
+                Err(_) => std::future::pending::<()>().await,
+            }
+        }
+    };
+
+    let mut deadline_rx = signal_rx;
+    let deadline = async move {
+        if !*deadline_rx.borrow() {
+            match deadline_rx.changed().await {
+                Ok(()) => {}
+                Err(_) => std::future::pending::<()>().await,
+            }
+        }
+        tokio::time::sleep(timeout).await;
+    };
+
+    (graceful, deadline)
+}
+
+/// Wait for the process shutdown signal.
+///
+/// Unix: SIGTERM or SIGINT. Windows: CTRL_C. Handler-registration failures are
+/// logged and fall back to CTRL_C instead of taking the server down.
+pub async fn shutdown_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+
+        let mut terminate = match signal(SignalKind::terminate()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                warn!("Failed to install SIGTERM handler: {error}");
+                receive_interrupt().await;
+                return;
+            }
+        };
+        let mut interrupt = match signal(SignalKind::interrupt()) {
+            Ok(stream) => stream,
+            Err(error) => {
+                warn!("Failed to install SIGINT handler: {error}");
+                receive_interrupt().await;
+                return;
+            }
+        };
+
+        tokio::select! {
+            _ = terminate.recv() => info!("Received SIGTERM; starting graceful shutdown"),
+            _ = interrupt.recv() => info!("Received SIGINT; starting graceful shutdown"),
+        }
+    }
+
+    #[cfg(not(unix))]
+    {
+        receive_interrupt().await;
+    }
+}
+
+async fn receive_interrupt() {
+    match tokio::signal::ctrl_c().await {
+        Ok(()) => info!("Received CTRL_C; starting graceful shutdown"),
+        Err(error) => warn!("Failed to listen for CTRL_C: {error}"),
     }
 }
 
@@ -681,6 +1075,12 @@ impl ServerBuilder {
     /// Set the maximum request body size
     pub fn max_body_size(mut self, size: usize) -> Self {
         self.config.max_body_size = size;
+        self
+    }
+
+    /// Set the graceful shutdown deadline.
+    pub fn shutdown_timeout(mut self, timeout: Duration) -> Self {
+        self.config.shutdown_timeout = timeout;
         self
     }
 
@@ -758,6 +1158,41 @@ mod tests {
         assert_eq!(config.max_body_size, 10 * 1024 * 1024);
         assert_eq!(config.cors_allowed_origins, CorsAllowedOrigins::Any);
         assert!(config.profile_paths.is_empty());
+        assert_eq!(config.shutdown_timeout, DEFAULT_SHUTDOWN_TIMEOUT);
+        assert_eq!(config.shutdown_timeout, Duration::from_secs(25));
+    }
+
+    #[test]
+    fn shutdown_timeout_env_value_must_be_a_positive_integer() {
+        assert!(matches!(
+            parse_shutdown_timeout("5"),
+            Ok(timeout) if timeout == Duration::from_secs(5)
+        ));
+        assert!(matches!(
+            parse_shutdown_timeout("0"),
+            Err(crate::Error::Config(message)) if message.contains("greater than zero")
+        ));
+        assert!(matches!(
+            parse_shutdown_timeout("soon"),
+            Err(crate::Error::Config(message)) if message.contains("whole number of seconds")
+        ));
+        assert!(matches!(
+            parse_shutdown_timeout(""),
+            Err(crate::Error::Config(_))
+        ));
+    }
+
+    #[test]
+    fn public_config_reports_shutdown_timeout() {
+        let config = ServerConfig {
+            shutdown_timeout: Duration::from_secs(7),
+            ..ServerConfig::default()
+        };
+
+        let printed = serde_json::to_string(&config.to_public_config())
+            .expect("public config should serialize");
+
+        assert!(printed.contains("\"shutdown_timeout_secs\":7"));
     }
 
     #[test]

@@ -63,7 +63,10 @@ pub use models::{
     AckPolicyAcceptOn, AckPolicyConfig, AckPolicyMode, AckPolicyRejectCondition, QuarantineConfig,
 };
 pub use routes::build_router;
-pub use server::{AppState, CorsAllowedOrigins, Server, ServerBuilder, ServerConfig};
+pub use server::{
+    AppState, CorsAllowedOrigins, DrainState, Server, ServerBuilder, ServerConfig, shutdown_signal,
+    with_drain,
+};
 
 /// Server error types
 #[derive(Debug, thiserror::Error)]
