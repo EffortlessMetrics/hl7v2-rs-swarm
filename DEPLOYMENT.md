@@ -117,6 +117,28 @@ deployment smoke receipt after the rendered manifest is applied.
 kubectl apply -f infrastructure/k8s/ingress.yaml
 ```
 
+### Internet-Facing gRPC Requirements
+
+The gRPC surface enforces global concurrency (100), per-connection (100)
+and max-stream (100) caps, a 30 second request timeout, and a 10 MiB
+message cap, but it has **no per-IP rate limiter** (HTTP uses a per-IP
+GovernorLayer; tonic cannot reuse it directly). Any internet-facing gRPC
+deployment without compensating ingress controls is non-compliant: a
+single client can otherwise monopolize the shared concurrency slots and
+starve legitimate callers.
+
+Required ingress controls for exposed gRPC (mirroring HTTP parity):
+
+- Per-IP token bucket: ~120 requests/minute, burst 20.
+- Max concurrent streams 100 per connection, 30 second upstream timeout,
+  10 MiB max frame.
+- Example (nginx): `limit_req_zone $binary_remote_addr zone=grpc:10m
+  rate=2r/s;` with `limit_req zone=grpc burst=20 nodelay;` on the gRPC
+  location.
+
+An in-app per-IP token-bucket interceptor is planned as a follow-up; until
+it lands, the ingress boundary is the enforcement point.
+
 ### Full Stack with Monitoring
 
 ```bash

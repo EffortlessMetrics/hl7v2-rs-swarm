@@ -37,10 +37,12 @@ variant. `Error` is an exhaustive enum, so `match` statements without a
 wildcard arm fail to compile:
 
 ```rust,ignore
-// 1.5.0 — non-exhaustive on 2.0.0.
+// Schematic: a real 1.5.0 program needs an arm per variant (or a wildcard);
+// the point is that no arm mentions MessageTooLarge.
 match hl7v2::parse(&bytes) {
     Ok(msg) => use_message(msg),
     Err(hl7v2::Error::InvalidCharset) => retry(),
+    // …all other variants
 }
 ```
 
@@ -67,9 +69,9 @@ error.
 `hl7v2::ack` output changed in two fields:
 
 - `MSH-9` is now `ACK^<original trigger>^ACK` (for example, `ACK^O01^ACK`
-  for an `ORM^O01` order). It was previously `ACK^<full message type>`
-  (for example, `ACK^ORM^O01`). Read only `MSH-9.2` if you need the
-  trigger event.
+  for an `ORM^O01` order). It was previously `ACK^<first MSH-9 component>`
+  (for example, `ACK^ORM` — the trigger was dropped, not preserved).
+  Read only `MSH-9.2` if you need the trigger event.
 - `MSH-10` is now a freshly generated control ID for each ACK. It was
   previously an echo of the original message's control ID.
 
