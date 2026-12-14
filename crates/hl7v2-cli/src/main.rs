@@ -2,19 +2,9 @@
 
 #![expect(
     clippy::arithmetic_side_effects,
-    clippy::allow_attributes,
-    clippy::allow_attributes_without_reason,
     clippy::indexing_slicing,
     clippy::uninlined_format_args,
-    clippy::unnecessary_debug_formatting,
     reason = "pre-existing CLI reporting and table-rendering debt is tracked in policy/clippy-debt.toml"
-)]
-#![cfg_attr(
-    test,
-    expect(
-        clippy::expect_used,
-        reason = "pre-existing CLI config tests use static fixture expects; cleanup is tracked in policy/clippy-debt.toml"
-    )
 )]
 
 use clap::Parser;
@@ -35,7 +25,6 @@ use std::path::{Path, PathBuf};
 use std::process;
 use std::time::Duration;
 mod cli;
-mod config;
 mod corpus;
 mod errors;
 mod evidence_bundle;
@@ -1262,7 +1251,7 @@ fn parse_command(
 
         if summary {
             println!("\nStreaming Parse Summary:");
-            println!("  Input file: {:?}", input);
+            println!("  Input file: {}", input.display());
             println!("  Messages: {}", message_count);
             println!("  Total events: {}", event_count);
             display_performance_stats(&monitor);
@@ -1336,7 +1325,7 @@ fn parse_command(
     if summary {
         println!();
         println!("Parse Summary:");
-        println!("  Input file: {:?}", input);
+        println!("  Input file: {}", input.display());
         println!("  File size: {} bytes", file_size);
         println!("  Segments: {}", segment_count);
         println!("  Streaming mode: {}", streaming);
@@ -1434,8 +1423,8 @@ fn norm_command(
 
             println!();
             println!("Normalize Summary:");
-            println!("  Input file: {:?}", input);
-            println!("  Output file: {:?}", output_path);
+            println!("  Input file: {}", input.display());
+            println!("  Output file: {}", output_path.display());
             println!("  Input size: {} bytes", input_file_size);
             println!("  Output size: {} bytes", output_bytes.len());
             println!("  Segments: {}", segment_count);
@@ -1456,7 +1445,7 @@ fn norm_command(
 
             println!();
             println!("Normalize Summary:");
-            println!("  Input file: {:?}", input);
+            println!("  Input file: {}", input.display());
             println!("  Output: stdout");
             println!("  Input size: {} bytes", input_file_size);
             println!("  Output size: {} bytes", output_bytes.len());
@@ -1592,8 +1581,8 @@ fn val_command(
         let mut summary_output = String::new();
         summary_output.push('\n');
         summary_output.push_str("Validation Summary:\n");
-        summary_output.push_str(&format!("  Input file: {:?}\n", input));
-        summary_output.push_str(&format!("  Profile file: {:?}\n", profile));
+        summary_output.push_str(&format!("  Input file: {}\n", input.display()));
+        summary_output.push_str(&format!("  Profile file: {}\n", profile.display()));
         summary_output.push_str(&format!("  File size: {file_size} bytes\n"));
         summary_output.push_str(&format!(
             "  Segments: {}\n",
@@ -2826,7 +2815,7 @@ fn ack_command(
 
         println!();
         println!("ACK Generation Summary:");
-        println!("  Input file: {:?}", input);
+        println!("  Input file: {}", input.display());
         println!("  Mode: {:?}", mode);
         println!("  Code: {:?}", code);
         println!("  Input size: {} bytes", input_file_size);
@@ -3218,7 +3207,7 @@ fn gen_command(
         let message_bytes = write(message);
         fs::write(&filename, &message_bytes)?;
         if stats {
-            println!("Generated message written to: {:?}", filename);
+            println!("Generated message written to: {}", filename.display());
         }
         written_files += 1;
     }
@@ -3239,10 +3228,10 @@ fn gen_command(
     if stats {
         println!();
         println!("Generation Statistics:");
-        println!("  Template file: {:?}", profile);
+        println!("  Template file: {}", profile.display());
         println!("  Seed: {}", seed);
         println!("  Count: {}", count);
-        println!("  Output directory: {:?}", out);
+        println!("  Output directory: {}", out.display());
         println!("  Messages generated: {}", messages.len());
         println!("  Files written: {}", written_files);
         display_performance_stats(&monitor);

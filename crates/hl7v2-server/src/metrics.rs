@@ -77,6 +77,11 @@ pub mod operation {
 /// # Note
 /// This function can be safely called multiple times. The first call will initialize
 /// the metrics recorder, and subsequent calls will return a clone of the same handle.
+///
+/// # Panics
+///
+/// Panics if the process already installed a different global metrics recorder, or
+/// if the histogram bucket configuration is rejected at startup.
 pub fn init_metrics_recorder() -> PrometheusHandle {
     METRICS_HANDLE
         .get_or_init(|| {
@@ -252,6 +257,11 @@ fn message_size_for_histogram(size_bytes: usize) -> f64 {
 ///
 /// Note: This function requires AppState to be passed in, but only uses the metrics_handle.
 /// The AppState dependency is required for Axum's type system.
+///
+/// # Panics
+///
+/// Panics if the static metrics response cannot be built, which indicates a
+/// response-builder invariant violation rather than a runtime input error.
 pub async fn metrics_handler(
     State(state): State<Arc<crate::server::AppState>>,
 ) -> impl IntoResponse {

@@ -29,6 +29,12 @@ use crate::server::{AppState, CorsAllowedOrigins};
 const OPENAPI_YAML: &str = include_str!(env!("HL7V2_OPENAPI_YAML"));
 
 /// Build the application router
+///
+/// # Panics
+///
+/// Panics if the built-in governor quota configuration is rejected. The values
+/// are compile-time constants, so a panic here is a programming error rather
+/// than a configuration error.
 pub fn build_router(state: Arc<AppState>) -> Router {
     let max_body_size = state.max_body_size;
     // Rate limit configuration: 100 requests per minute per IP

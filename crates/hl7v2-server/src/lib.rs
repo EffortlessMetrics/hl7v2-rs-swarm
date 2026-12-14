@@ -34,9 +34,7 @@
 #![expect(
     clippy::expect_used,
     clippy::indexing_slicing,
-    clippy::manual_let_else,
     clippy::missing_errors_doc,
-    clippy::missing_panics_doc,
     clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
     clippy::uninlined_format_args,

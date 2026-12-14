@@ -9,6 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Removed the unused `hl7v2-cli` config-file loader (`src/config.rs`). The CLI
+  is configured by command flags, and `HL7V2_CONFIG` is consumed by the
+  standalone server through `ServerConfig`, which is what the documentation
+  already described. `config.example.toml` and
+  `schemas/config/hl7v2-config-v1.schema.json` now document only the
+  implemented `[server]`, `[ack]`, and `[quarantine]` sections; the previously
+  documented `[cli]` and `[logging]` sections were never read by any binary.
+- Debt receipts for the removed CLI config module, the test-only metric
+  accessor, and the fixed formatting/`let...else`/panic-doc sites are gone;
+  `clippy::error_impl_error` moved to `policy/clippy-exceptions.toml` as an
+  intentional public-API exception.
+
+### Fixed
+
+- `cargo run -p xtask -- check-lint-policy` now fails on expired debt receipts,
+  receipts whose path no longer exists, receipts for lints outside the enforced
+  workspace surface, and duplicate lint/path receipts. `policy-report` prints
+  each receipt's remaining lifetime and any actionable problem.
+
 ## [2.0.0] - 2026-12-13
 
 ### Breaking Changes

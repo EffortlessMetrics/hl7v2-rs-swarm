@@ -15,3 +15,16 @@ status = "active"
 # reason = "Specific retained invariant."
 # covered_by = "cargo test -p hl7v2-cli --all-features"
 # expires = "2026-06-30"
+
+# `Error` is the single crate-level result error type. Clippy's naming lint is
+# aimed at modules that re-export several error types; renaming this public type
+# is a breaking API change and is not cleanup debt.
+[[exception]]
+id = "clippy-exception-0001"
+lint = "clippy::error_impl_error"
+path = "crates/hl7v2-server/src/lib.rs"
+selector = "pub enum Error"
+owner = "hl7v2-server"
+reason = "The crate intentionally exposes one result error type named `Error`; renaming it is a breaking public-API change reserved for a major release."
+covered_by = "cargo test -p hl7v2-server --all-features"
+expires = "2028-06-30"

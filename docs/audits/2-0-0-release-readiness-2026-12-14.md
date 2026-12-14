@@ -145,3 +145,35 @@ interceptor remains a follow-up, not a release condition.
 5. **Docs drift to watch:** first-10-minutes examples were corrected to
    observed 2.0.0 behavior; any behavior change must update them (the
    `xtask` guide-proof command covers execution, not example text).
+
+## Follow-up resolution (policy debt round)
+
+- **D4 resolved by deletion, not wiring.** The dead module was
+  `crates/hl7v2-cli/src/config.rs` (the audit shorthand said "config.rs"). It
+  parsed a `[server]`/`[cli]`/`[logging]` shape from `HL7_*` variables, had no
+  caller outside its own tests, and duplicated a real loader: the server
+  binary and `hl7v2 serve` both use `hl7v2_server::ServerConfig::from_sources`
+  with `HL7V2_CONFIG`, `[server]`/`[ack]`/`[quarantine]`, `BIND_ADDRESS`, and
+  `HL7V2_API_KEY`, covered by `server.rs` config-source tests and the
+  `--print-config` contract test. The example file and JSON schema also
+  advertised `[cli]`/`[logging]` sections that no binary read, and
+  `DEPLOYMENT.md` told operators to set `[logging].level` even though logging
+  is governed by `RUST_LOG`. The module, its receipts, and the phantom schema
+  sections are removed; `config.example.toml` now documents only the
+  implemented server sections and is guarded by an `xtask` test.
+- **Debt receipts reviewed individually.** Nine receipts are gone: three for
+  the deleted CLI config module, one for the now test-only `get_metric`
+  accessor, and five for sites fixed in this round (`clippy::string_slice` in
+  two server tests, `manual_let_else` in auth middleware,
+  `unnecessary_debug_formatting` in CLI summaries/BDD assertions, and
+  `missing_panics_doc` on the metrics/router entry points).
+  `clippy::error_impl_error` moved to
+  `policy/clippy-exceptions.toml` as an intentional public-API exception; the
+  rest keep per-item expiries (the broad test-suites and docs sweeps by
+  2027-03-31, generated-proto and checked-arithmetic/design items by
+  2027-06-30) with site counts in each reason.
+- **Gate discrimination.** `check-lint-policy` now rejects expired receipts,
+  receipts whose path no longer exists, receipts naming a lint outside the
+  enforced surface, and duplicate lint/path receipts; `policy-report` prints
+  remaining lifetime and actionable problems. The no-panic checker already
+  enforced both expiry and stale-entry rejection.

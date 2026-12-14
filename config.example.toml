@@ -1,4 +1,4 @@
-# HL7v2-rs Configuration Example
+# HL7v2-rs server configuration example for `HL7V2_CONFIG`
 
 [server]
 host = "0.0.0.0"
@@ -18,12 +18,3 @@ enabled = false
 write_redacted = true
 write_report = true
 write_bundle = true
-
-[cli]
-default_version = "2.5.1"
-output_format = "text"
-
-[logging]
-level = "info"
-log_to_file = false
-# log_path = "hl7v2.log"

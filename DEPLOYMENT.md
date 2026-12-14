@@ -305,8 +305,10 @@ policies, bundle output roots, and quarantine roots are not logged by default.
 
 ### Configuration File
 
-Set `HL7V2_CONFIG` to a TOML or YAML file. The server consumes the `[server]`
-section from the same checked config shape as `config.example.toml`.
+Set `HL7V2_CONFIG` to a TOML or YAML file. The server consumes the `[server]`,
+`[ack]`, and `[quarantine]` sections from the same checked config shape as
+`config.example.toml`. Logging is configured with `RUST_LOG` and
+`RUST_LOG_FORMAT`, not from this file.
 
 Create `config.toml`:
 
@@ -316,9 +318,9 @@ host = "0.0.0.0"
 port = 8080
 # api_key = "your-secret-api-key-here"
 
-[logging]
-level = "info"
-log_to_file = false
+[quarantine]
+enabled = false
+# path = "/var/lib/hl7v2/quarantine"
 ```
 
 Then run:
