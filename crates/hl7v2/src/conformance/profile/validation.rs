@@ -3,6 +3,7 @@ use regex::Regex;
 
 use super::*;
 
+/// Validate a message against a profile and return all conformance issues found (empty if valid).
 pub fn validate(msg: &Message, profile: &Profile) -> Vec<Issue> {
     let mut issues = Vec::new();
 

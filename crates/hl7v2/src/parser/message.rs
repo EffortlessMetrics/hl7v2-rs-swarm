@@ -11,6 +11,24 @@ use crate::model::{Delims, Error, Message};
 use super::charset::extract_charsets;
 use super::segment::parse_segment;
 
+/// Maximum input size accepted by [`parse`] and [`parse_mllp`] (32 MiB).
+pub const MAX_MESSAGE_SIZE: usize = 32 * 1024 * 1024;
+
+/// Maximum input size accepted by batch parsing entry points (256 MiB).
+pub const MAX_BATCH_SIZE: usize = 256 * 1024 * 1024;
+
+/// Reject input above `max` bytes before any parsing allocation.
+pub(super) fn check_size(bytes: &[u8], max: usize) -> Result<(), Error> {
+    if bytes.len() > max {
+        std::hint::cold_path();
+        return Err(Error::MessageTooLarge {
+            actual: bytes.len(),
+            max,
+        });
+    }
+    Ok(())
+}
+
 /// Parse HL7 v2 message from bytes.
 ///
 /// This is the primary entry point for parsing HL7 messages.
@@ -33,6 +51,7 @@ use super::segment::parse_segment;
 /// assert_eq!(message.segments.len(), 2);
 /// ```
 pub fn parse(bytes: &[u8]) -> Result<Message, Error> {
+    check_size(bytes, MAX_MESSAGE_SIZE)?;
     let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidCharset)?;
     let lines = segment_lines(text);
 

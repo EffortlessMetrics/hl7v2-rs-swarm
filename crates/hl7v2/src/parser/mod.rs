@@ -17,8 +17,8 @@
 //! - Ability to modify and re-serialize messages
 //!
 //! For memory-constrained environments or very large messages, consider using
-//! [`crate::stream`] which provides an event-based
-//! streaming parser with bounded memory usage.
+//! the `stream` module (behind the `stream` feature), which provides an
+//! event-based streaming parser with bounded memory usage.
 //!
 //! # Example
 //!
@@ -37,7 +37,7 @@ mod message;
 mod segment;
 
 pub use batch::{parse_batch, parse_file_batch};
-pub use message::{parse, parse_mllp};
+pub use message::{MAX_BATCH_SIZE, MAX_MESSAGE_SIZE, parse, parse_mllp};
 
 // Re-export query functionality for backward compatibility.
 pub use crate::query::{get, get_presence};
@@ -76,6 +76,42 @@ mod tests {
             message.segments.get(1).map(|segment| segment.id.as_slice()),
             Some(b"PID".as_slice())
         );
+    }
+
+    #[test]
+    fn test_parse_rejects_oversized_input() {
+        let bytes = vec![b'x'; MAX_MESSAGE_SIZE + 1];
+        match parse(&bytes) {
+            Err(crate::model::Error::MessageTooLarge { actual, max }) => {
+                assert_eq!(actual, MAX_MESSAGE_SIZE + 1);
+                assert_eq!(max, MAX_MESSAGE_SIZE);
+            }
+            other => panic!("expected MessageTooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_batch_rejects_oversized_input() {
+        let bytes = vec![b'x'; MAX_BATCH_SIZE + 1];
+        match parse_batch(&bytes) {
+            Err(crate::model::Error::MessageTooLarge { actual, max }) => {
+                assert_eq!(actual, MAX_BATCH_SIZE + 1);
+                assert_eq!(max, MAX_BATCH_SIZE);
+            }
+            other => panic!("expected MessageTooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn test_parse_file_batch_rejects_oversized_input() {
+        let bytes = vec![b'x'; MAX_BATCH_SIZE + 1];
+        match parse_file_batch(&bytes) {
+            Err(crate::model::Error::MessageTooLarge { actual, max }) => {
+                assert_eq!(actual, MAX_BATCH_SIZE + 1);
+                assert_eq!(max, MAX_BATCH_SIZE);
+            }
+            other => panic!("expected MessageTooLarge, got {other:?}"),
+        }
     }
 
     #[test]

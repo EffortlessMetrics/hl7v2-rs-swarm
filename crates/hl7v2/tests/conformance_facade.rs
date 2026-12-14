@@ -5,6 +5,7 @@ use hl7v2::conformance::datatype::datetime::{
     DateTimeError, TimestampPrecision, parse_hl7_dt, parse_hl7_tm, parse_hl7_ts,
     parse_hl7_ts_with_precision,
 };
+use hl7v2::conformance::profile::{SegmentSpec, ValueSet};
 use hl7v2::{
     ProfileExplainSegment, ProfileFixtureExpectation, ProfileTestCaseReport, ProfileTestReport,
     Severity, ValidationReport, explain_profile, lint_profile_yaml, load_profile_checked, parse,
@@ -31,6 +32,40 @@ fn require(condition: bool, message: &'static str) -> Result<(), Box<dyn Error>>
     } else {
         Err(std::io::Error::other(message).into())
     }
+}
+
+#[test]
+fn profile_non_exhaustive_structs_build_through_constructors() -> Result<(), Box<dyn Error>> {
+    // SegmentSpec, ValueSet, and ProfileExplainSegment are #[non_exhaustive]:
+    // external crates cannot use struct literals, so the constructors must
+    // cover the documented defaults and builder setters.
+    let spec = SegmentSpec::new("PID").required(true).repetition(true);
+    require_eq(spec.id, "PID".to_string(), "segment id")?;
+    require(spec.required, "segment required")?;
+    require(spec.repetition, "segment repetition")?;
+
+    let default_spec = SegmentSpec::new("MSH");
+    require(!default_spec.required, "default segment not required")?;
+    require(!default_spec.repetition, "default segment not repeating")?;
+
+    let set = ValueSet::new("PID.5", "PersonName").hl7_table("HL70001");
+    require_eq(set.path, "PID.5".to_string(), "value set path")?;
+    require_eq(
+        set.hl7_table,
+        Some("HL70001".to_string()),
+        "value set table",
+    )?;
+    require(set.codes.is_empty(), "inline value set starts empty")?;
+
+    let coded = ValueSet::new("OBX.2", "Types").codes(vec!["ST".to_string()]);
+    require_eq(coded.codes, vec!["ST".to_string()], "inline codes")?;
+
+    let segment = ProfileExplainSegment::new("MSH").required(true);
+    require_eq(segment.id, "MSH".to_string(), "explain segment id")?;
+    require(segment.required, "explain segment required")?;
+    require(!segment.repetition, "explain segment default not repeating")?;
+
+    Ok(())
 }
 
 #[test]

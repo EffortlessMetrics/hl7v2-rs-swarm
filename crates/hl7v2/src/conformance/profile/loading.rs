@@ -1,5 +1,6 @@
 use super::*;
 
+/// Parse a conformance profile from YAML.
 pub fn load_profile(yaml: &str) -> Result<Profile, ProfileLoadError> {
     serde_yaml::from_str(yaml).map_err(ProfileLoadError::from)
 }

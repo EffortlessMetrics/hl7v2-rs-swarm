@@ -117,6 +117,15 @@ pub enum Error {
         details: String,
     },
 
+    /// The input exceeds the maximum allowed size.
+    #[error("Message size {actual} exceeds maximum allowed size {max}")]
+    MessageTooLarge {
+        /// Actual input size in bytes.
+        actual: usize,
+        /// Maximum allowed size in bytes.
+        max: usize,
+    },
+
     /// The batch header could not be read or interpreted.
     #[error("Invalid batch header: {details}")]
     InvalidBatchHeader {

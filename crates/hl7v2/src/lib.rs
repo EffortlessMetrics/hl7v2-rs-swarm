@@ -82,7 +82,9 @@ pub use escape::{escape_text, needs_escaping, needs_unescaping, unescape_text};
 pub use model::{
     Atom, Batch, Comp, Delims, Error, Field, FileBatch, Message, Presence, Rep, Segment,
 };
-pub use parser::{parse, parse_batch, parse_file_batch, parse_mllp};
+pub use parser::{
+    MAX_BATCH_SIZE, MAX_MESSAGE_SIZE, parse, parse_batch, parse_file_batch, parse_mllp,
+};
 pub use query::path::{LocatedPath, Path, parse_located_path, parse_path};
 pub use query::{QueryIndex, get, get_located, get_presence, get_presence_located};
 pub use transport::mllp::{
@@ -119,4 +121,4 @@ pub use conformance::validation::{
 };
 
 #[cfg(feature = "stream")]
-pub use stream::{AsyncStreamParser, Event, StreamParser, StreamParserBuilder};
+pub use stream::{AsyncStreamParser, Event, StreamError, StreamParser, StreamParserBuilder};

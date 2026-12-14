@@ -9,7 +9,7 @@
 
 use crate::model::{Batch, Delims, Error, FileBatch};
 
-use super::message::{SegmentLine, parse, segment_line_spans};
+use super::message::{MAX_BATCH_SIZE, SegmentLine, check_size, parse, segment_line_spans};
 use super::segment::parse_segment;
 
 /// Parse HL7 v2 batch from bytes.
@@ -22,6 +22,7 @@ use super::segment::parse_segment;
 ///
 /// The parsed `Batch`, or an error if parsing fails
 pub fn parse_batch(bytes: &[u8]) -> Result<Batch, Error> {
+    check_size(bytes, MAX_BATCH_SIZE)?;
     let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidCharset)?;
     let lines = segment_line_spans(text);
 
@@ -56,6 +57,7 @@ pub fn parse_batch(bytes: &[u8]) -> Result<Batch, Error> {
 ///
 /// The parsed `FileBatch`, or an error if parsing fails
 pub fn parse_file_batch(bytes: &[u8]) -> Result<FileBatch, Error> {
+    check_size(bytes, MAX_BATCH_SIZE)?;
     let text = std::str::from_utf8(bytes).map_err(|_| Error::InvalidCharset)?;
     let lines = segment_line_spans(text);
 

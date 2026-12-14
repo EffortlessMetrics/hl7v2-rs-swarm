@@ -975,3 +975,21 @@ fn test_presence_msh_empty_field() {
         _ => panic!("Expected Empty"),
     }
 }
+
+#[test]
+fn test_msh_field_zero_located_path_does_not_panic() {
+    let message = Message {
+        delims: Delims::default(),
+        segments: vec![create_test_segment(
+            "MSH",
+            vec![create_text_field(vec!["^~\\&"])],
+        )],
+        charsets: vec![],
+    };
+    let located = path::LocatedPath {
+        segment_repetition: None,
+        path: path::Path::new("MSH", 0),
+    };
+    assert_eq!(get_located(&message, &located), None);
+    assert_eq!(get_presence_located(&message, &located), Presence::Missing);
+}

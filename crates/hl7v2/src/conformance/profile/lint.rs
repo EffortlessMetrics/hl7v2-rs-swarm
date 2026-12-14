@@ -4,6 +4,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::*;
 
+/// Lint profile YAML for load and structural problems and return the lint report, without validating a message.
 pub fn lint_profile_yaml(yaml: &str) -> ProfileLintReport {
     let root = match serde_yaml::from_str::<serde_yaml::Value>(yaml) {
         Ok(root) => root,

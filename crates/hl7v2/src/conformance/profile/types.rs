@@ -4,6 +4,7 @@ use crate::model::Error;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+/// Error returned when a conformance profile cannot be loaded, parsed, or resolved.
 #[derive(Debug, thiserror::Error)]
 pub enum ProfileLoadError {
     /// YAML syntax error during parsing.
@@ -133,6 +134,7 @@ pub struct Profile {
 
 /// Specification for a segment in a profile
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct SegmentSpec {
     /// Segment identifier (for example, `MSH`).
     pub id: String,
@@ -142,6 +144,32 @@ pub struct SegmentSpec {
     /// Whether this profile permits repeated occurrences of this segment.
     #[serde(default)]
     pub repetition: bool,
+}
+
+impl SegmentSpec {
+    /// Create a segment spec with default optionality (`required = false`,
+    /// `repetition = false`). The struct is `#[non_exhaustive]`, so external
+    /// crates must use this constructor (or deserialization) instead of a
+    /// struct literal.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            required: false,
+            repetition: false,
+        }
+    }
+
+    /// Mark whether this segment must appear in validated messages.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// Mark whether this profile permits repeated occurrences.
+    pub fn repetition(mut self, repetition: bool) -> Self {
+        self.repetition = repetition;
+        self
+    }
 }
 
 /// Constraint on a field path
@@ -199,6 +227,7 @@ pub struct LengthConstraint {
 
 /// Value set constraint
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ValueSet {
     /// Field path where this value set applies.
     pub path: String,
@@ -210,6 +239,32 @@ pub struct ValueSet {
     /// Codes can be defined inline OR reference an HL7 table by name
     #[serde(default)]
     pub codes: Vec<String>,
+}
+
+impl ValueSet {
+    /// Create an inline value set with no table reference. The struct is
+    /// `#[non_exhaustive]`, so external crates must use this constructor (or
+    /// deserialization) instead of a struct literal.
+    pub fn new(path: impl Into<String>, name: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            name: name.into(),
+            hl7_table: None,
+            codes: Vec::new(),
+        }
+    }
+
+    /// Reference an HL7 table by ID instead of (or alongside) inline codes.
+    pub fn hl7_table(mut self, table: impl Into<String>) -> Self {
+        self.hl7_table = Some(table.into());
+        self
+    }
+
+    /// Set the inline codes for this value set.
+    pub fn codes(mut self, codes: Vec<String>) -> Self {
+        self.codes = codes;
+        self
+    }
 }
 
 /// Data type constraint
@@ -536,6 +591,7 @@ pub struct ProfileExplainSummary {
 
 /// A segment declared by a profile.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ProfileExplainSegment {
     /// Segment identifier, such as `MSH` or `PID`.
     pub id: String,
@@ -545,6 +601,32 @@ pub struct ProfileExplainSegment {
     /// Whether this profile marks the segment as repeating.
     #[serde(default)]
     pub repetition: bool,
+}
+
+impl ProfileExplainSegment {
+    /// Create a segment entry with default optionality (`required = false`,
+    /// `repetition = false`). The struct is `#[non_exhaustive]`, so external
+    /// crates must use this constructor (or deserialization) instead of a
+    /// struct literal.
+    pub fn new(id: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            required: false,
+            repetition: false,
+        }
+    }
+
+    /// Mark whether this profile marks the segment as required.
+    pub fn required(mut self, required: bool) -> Self {
+        self.required = required;
+        self
+    }
+
+    /// Mark whether this profile marks the segment as repeating.
+    pub fn repetition(mut self, repetition: bool) -> Self {
+        self.repetition = repetition;
+        self
+    }
 }
 
 /// A required field recorded in a profile explain report.
