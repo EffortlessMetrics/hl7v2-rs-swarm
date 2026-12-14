@@ -97,16 +97,21 @@ Locally verified on a Linux Docker Engine (image `hl7v2:2.0.0-local`,
 
 ### Shutdown Behavior
 
-Verified against `hl7v2:2.0.0-local`: the server has no SIGTERM handler and
-runs as PID 1, so SIGTERM is ignored by the kernel (default-disposition signals
-are not delivered to PID 1) and the container is SIGKILLed when the grace
-period expires (`docker stop -t 30` returned after ~32.7s with exit code 137).
+The server handles SIGTERM/SIGINT with a bounded drain (default 25s, see
+“Graceful Shutdown” in the environment reference below): it stops accepting,
+lets in-flight work finish, flips `/ready` to 503, and aborts anything still
+running at the deadline. The container runs with the handler installed, so
+`docker stop` returns once the drain completes rather than waiting for SIGKILL.
 
-A bounded graceful-shutdown implementation is tracked in a separate lane. Once
-it lands, expect SIGTERM to trigger drain-then-exit within the configured
-deadline, and set `terminationGracePeriodSeconds` above that deadline (the
-shipped manifest uses 30s). Until then, in-flight requests are lost at
-termination.
+Keep every platform stop deadline above the drain deadline:
+
+| Platform | Setting | Value |
+| --- | --- | --- |
+| Kubernetes | `terminationGracePeriodSeconds` | 40 (drain 25s + termination/propagation slack) |
+| Docker / Compose | `--stop-timeout` / `stop_grace_period` | `40s` |
+
+If you raise `HL7V2_SHUTDOWN_TIMEOUT_SECS`, raise these by at least the same
+amount.
 
 ### Using Nix-built Docker Image
 
