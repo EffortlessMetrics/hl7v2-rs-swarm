@@ -7,7 +7,7 @@ ignore = [
     "RUSTSEC-2026-0097", # rand 0.9.2: unsound (transitive in quinn)
     "RUSTSEC-2026-0543", # chrono: unmaintained notice, no patched release
     "RUSTSEC-2026-0542", # humantime: unmaintained, cucumber dev-dependency only
-    "RUSTSEC-2024-0449", # unsafe-libyaml: unmaintained, via serde_yaml_ng in xtask only
+    "RUSTSEC-2024-0449", # unsafe-libyaml: unmaintained; reachable in the hl7v2 product graph via serde_yaml_ng (workspace pins serde_yaml to serde_yaml_ng), not xtask-scoped
 ]
 
 [licenses]

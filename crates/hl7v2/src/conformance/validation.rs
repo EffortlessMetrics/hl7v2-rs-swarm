@@ -898,6 +898,20 @@ pub fn parse_hl7_ts_with_precision(s: &str) -> Option<ParsedTimestamp> {
         });
     }
 
+    // Hour precision: chrono cannot build a NaiveDateTime from a format that
+    // omits minutes, so parse the date and hour parts explicitly.
+    if s.len() == 10
+        && let (Some(date_part), Some(hour_part)) = (s.get(0..8), s.get(8..10))
+        && let Ok(date) = NaiveDate::parse_from_str(date_part, "%Y%m%d")
+        && let Ok(hour) = hour_part.parse::<u32>()
+        && let Some(datetime) = date.and_hms_opt(hour, 0, 0)
+    {
+        return Some(ParsedTimestamp {
+            datetime,
+            precision: TimestampPrecision::Hour,
+        });
+    }
+
     // Try year-month format
     if s.len() == 6
         && let Ok(date) = NaiveDate::parse_from_str(&format!("{}01", s), "%Y%m%d")
@@ -966,21 +980,16 @@ pub fn truncate_to_precision(dt: &NaiveDateTime, precision: TimestampPrecision) 
 
 /// Parse datetime string (supports various HL7 formats)
 pub fn parse_datetime(value: &str) -> Option<chrono::DateTime<chrono::Utc>> {
-    // Try YYYYMMDDHHMMSS format
-    if value.len() == 14
-        && let Ok(dt) = chrono::NaiveDateTime::parse_from_str(value, "%Y%m%d%H%M%S")
-    {
-        return Some(dt.and_utc());
+    let value = value.trim();
+
+    // HL7 TS carries precision from year down to second, so `202605030101`
+    // (minute precision, common in MSH-7) is valid. Delegating to the
+    // precision-aware parser keeps one definition of a valid HL7 timestamp.
+    if let Some(parsed) = parse_hl7_ts_with_precision(value) {
+        return Some(parsed.datetime.and_utc());
     }
 
-    // Try YYYYMMDD format
-    if value.len() == 8
-        && let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y%m%d")
-    {
-        return Some(date.and_hms_opt(0, 0, 0)?.and_utc());
-    }
-
-    // Try YYYY-MM-DD format
+    // Try YYYY-MM-DD format (not part of HL7 TS, accepted for convenience)
     if value.len() == 10
         && let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
     {
@@ -1236,6 +1245,7 @@ pub fn check_rule_condition(msg: &Message, condition: &RuleCondition) -> bool {
             .iter()
             .any(|lhs| parse_hl7_ts_with_precision(lhs).is_some()),
         "before" => check_before_condition(msg, &lhs_values, rhs_first),
+        "after" => check_after_condition(msg, &lhs_values, rhs_first),
         // numeric range over integers OR date range over TS
         "within_range" => {
             if rhs_list.len() != 2 {
@@ -1271,30 +1281,44 @@ pub fn check_rule_condition(msg: &Message, condition: &RuleCondition) -> bool {
 }
 
 fn check_before_condition(msg: &Message, lhs_values: &[&str], rhs_first: Option<&str>) -> bool {
+    check_ordering_condition(msg, lhs_values, rhs_first, false)
+}
+
+/// `<field> after <field-or-literal>`: true when the left-hand value is
+/// strictly later than the right-hand value. Mirror of
+/// [`check_before_condition`]; equal timestamps satisfy neither operator.
+fn check_after_condition(msg: &Message, lhs_values: &[&str], rhs_first: Option<&str>) -> bool {
+    check_ordering_condition(msg, lhs_values, rhs_first, true)
+}
+
+fn check_ordering_condition(
+    msg: &Message,
+    lhs_values: &[&str],
+    rhs_first: Option<&str>,
+    lhs_after_rhs: bool,
+) -> bool {
     let Some(rhs) = rhs_first else {
         return false;
     };
     let rhs_values = get_nonempty_values(msg, rhs);
 
+    let ordered = |lhs: &str, rhs: &str| is_ordered_condition_value(lhs, rhs, lhs_after_rhs);
+
     if rhs_values.is_empty() {
-        return lhs_values
-            .iter()
-            .any(|lhs| is_before_condition_value(lhs, rhs));
+        return lhs_values.iter().any(|lhs| ordered(lhs, rhs));
     }
 
     if rhs_values.len() == 1 {
-        return lhs_values
-            .iter()
-            .any(|lhs| is_before_condition_value(lhs, rhs_values[0]));
+        return lhs_values.iter().any(|lhs| ordered(lhs, rhs_values[0]));
     }
 
     lhs_values
         .iter()
         .zip(rhs_values)
-        .any(|(lhs, rhs)| is_before_condition_value(lhs, rhs))
+        .any(|(lhs, rhs)| ordered(lhs, rhs))
 }
 
-fn is_before_condition_value(lhs: &str, rhs: &str) -> bool {
+fn is_ordered_condition_value(lhs: &str, rhs: &str, lhs_after_rhs: bool) -> bool {
     let Some(lhs_ts) = parse_hl7_ts_with_precision(lhs) else {
         return false;
     };
@@ -1302,7 +1326,11 @@ fn is_before_condition_value(lhs: &str, rhs: &str) -> bool {
         return false;
     };
 
-    compare_timestamps_for_before(&lhs_ts, &rhs_ts)
+    if lhs_after_rhs {
+        compare_timestamps_for_before(&rhs_ts, &lhs_ts)
+    } else {
+        compare_timestamps_for_before(&lhs_ts, &rhs_ts)
+    }
 }
 
 // ============================================================================
