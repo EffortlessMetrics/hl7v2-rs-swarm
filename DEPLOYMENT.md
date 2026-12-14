@@ -46,20 +46,67 @@ through the same values).
 
 ## Docker Deployment
 
-### Using Pre-built Dockerfile
+### Build and Run the Image Locally
+
+The image is defined at `infrastructure/docker/Dockerfile` (multi-stage,
+`debian:bookworm-slim` runtime, non-root `hl7v2` user, HTTP sidecar only):
 
 ```bash
-# Build Docker image
-docker build -t hl7v2-server:2.0.0 .
+# Build the release image from the repository root, recording the commit in the
+# image labels
+docker build -f infrastructure/docker/Dockerfile \
+  --build-arg GIT_REVISION="$(git rev-parse HEAD)" \
+  -t hl7v2:2.0.0-local .
 
-# Run container
-docker run -p 8080:8080 \
+# Run it with an API key so /hl7/* routes are authenticated
+docker run --rm -p 8080:8080 \
   -e BIND_ADDRESS=0.0.0.0:8080 \
-  -e RUST_LOG=info \
-  hl7v2-server:2.0.0
+  -e HL7V2_API_KEY="local-dev-key" \
+  hl7v2:2.0.0-local
+
+# Prove the runtime identity and sanitized config
+docker run --rm --entrypoint id hl7v2:2.0.0-local
+docker run --rm -e HL7V2_API_KEY=local-dev-key hl7v2:2.0.0-local --print-config
 ```
 
+The image serves the HTTP API only. gRPC and MLLP are separate
+`hl7v2-cli serve` modes and are not part of this image, so the container
+publishes port 8080 and nothing else.
+
+`/health` and `/ready` stay unauthenticated for probes; `/hl7/*` returns 401
+without `X-API-Key` when `HL7V2_API_KEY` is set.
+
+Locally verified on a Linux Docker Engine (image `hl7v2:2.0.0-local`,
+`linux/amd64`):
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Non-root runtime | `docker run --rm --entrypoint id hl7v2:2.0.0-local` | `uid=1000(hl7v2) gid=1000(hl7v2)` |
+| Health | `curl -i http://127.0.0.1:8080/health` | `200` with `{"status":"healthy",...}` |
+| Readiness | `curl -i http://127.0.0.1:8080/ready` | `200` with `"ready":true` and 6 passing checks |
+| Auth required | `curl -X POST .../hl7/validate` without key | `401` |
+| Body cap | `HL7V2_MAX_BODY_SIZE=2048` plus a 4205-byte body | `413 Failed to buffer the request body: length limit exceeded` |
+| Sanitized config | `docker run --rm -e HL7V2_API_KEY=... hl7v2:2.0.0-local --print-config` | `"api_key_configured": true`, key value absent |
+| Image healthcheck | `docker inspect --format '{{json .Config.Healthcheck}}'` | `curl -fsS http://localhost:8080/ready`, 30s/3s, 3 retries |
+| Server smoke | `python tests/server_smoke/smoke.py` | `hl7v2-server smoke ok ... checks=6` |
+
+### Shutdown Behavior
+
+Verified against `hl7v2:2.0.0-local`: the server has no SIGTERM handler and
+runs as PID 1, so SIGTERM is ignored by the kernel (default-disposition signals
+are not delivered to PID 1) and the container is SIGKILLed when the grace
+period expires (`docker stop -t 30` returned after ~32.7s with exit code 137).
+
+A bounded graceful-shutdown implementation is tracked in a separate lane. Once
+it lands, expect SIGTERM to trigger drain-then-exit within the configured
+deadline, and set `terminationGracePeriodSeconds` above that deadline (the
+shipped manifest uses 30s). Until then, in-flight requests are lost at
+termination.
+
 ### Using Nix-built Docker Image
+
+*(Flake evaluation verified, image build not verified - see
+[Nix Deployment](#nix-deployment) for the exact result and blocker.)*
 
 ```bash
 # Build with Nix (reproducible, minimal image)
@@ -69,6 +116,30 @@ docker load < result
 # Run
 docker run -p 8080:8080 hl7v2-rs:2.0.0
 ```
+
+### Digest Receipts Before Deployment
+
+A local build only has a digest in the local image store; it is not a registry
+reference. Record the digest and the build inputs, then render a pinned
+manifest without pushing:
+
+```bash
+cargo run -p xtask -- record-image-digest --image hl7v2:2.0.0-local
+cargo run -p xtask -- render-digest-deployment \
+  --repository ghcr.io/effortlessmetrics/hl7v2-rs
+kubectl apply -f target/deployment/deployment.digest.yaml
+```
+
+`record-image-digest` writes `target/deployment/image-digest.json` with the image
+ID, repo digest, platform, image labels (including the OCI `revision` passed at
+build time), `git rev-parse HEAD`, dirty flag, and `"registry_push": false`. It
+fails closed when the image has no repo digest.
+`render-digest-deployment` pins the sidecar image to `repository@sha256:...` and
+fails closed if the rendered manifest is missing a digest or carries a digest
+that differs from the receipt. `cargo run -p xtask --
+check-deployment-provenance` rejects `*digest*` manifests that still use a tag,
+mutable tags pulled with `imagePullPolicy: Always`, and hl7v2 images whose tag
+does not match the workspace version.
 
 ### Docker Compose
 
@@ -96,6 +167,18 @@ the local Compose values in `infrastructure/docker/sidecar.env.example`.
 
 ### Basic Deployment
 
+The checked-in manifest ships a `hl7v2-config` ConfigMap (server config with the
+bundle root), a `hl7v2-profiles` ConfigMap (the generic profile used by
+readiness), the Deployment, a Service, a ServiceAccount, an HPA, and a PDB.
+
+The API key is read from a Secret and the Deployment fails closed without it.
+Create the Secret first:
+
+```bash
+kubectl create secret generic hl7v2-api-key \
+  --from-literal=api-key="$(openssl rand -base64 32)"
+```
+
 Apply the manifests:
 
 ```bash
@@ -103,23 +186,47 @@ kubectl apply -f infrastructure/k8s/deployment.yaml
 ```
 
 `infrastructure/k8s/deployment.yaml` is a version-tagged example aligned to the
-workspace release. For production provenance receipts, render the digest-pinned
-template with an image digest from the release image receipt before applying:
+workspace release. For production provenance receipts, record the image digest
+and render the pinned manifest before applying:
 
 ```bash
-HL7V2_IMAGE_DIGEST='ghcr.io/effortlessmetrics/hl7v2-rs@sha256:<receipted-digest>'
-envsubst < infrastructure/k8s/deployment.digest.example.yaml > target/hl7v2-deployment.digest.yaml
-kubectl apply -f target/hl7v2-deployment.digest.yaml
+cargo run -p xtask -- record-image-digest --image hl7v2:2.0.0-local
+cargo run -p xtask -- render-digest-deployment \
+  --repository ghcr.io/effortlessmetrics/hl7v2-rs
+kubectl apply -f target/deployment/deployment.digest.yaml
 ```
 
-Do not use the digest template as a deployment success claim by itself. Record a
-deployment smoke receipt after the rendered manifest is applied.
+Rendering fails closed if the manifest keeps a mutable tag or carries a digest
+that does not match the receipt. Record a deployment smoke receipt after the
+manifest is applied; a rendered manifest alone is not deployment proof.
+
+### Local Manifest Verification
+
+Verified without a production cluster (kubeconform v0.8.0, kubectl v1.36.1,
+kind v0.33.0 with Kubernetes v1.37.0):
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Schema validity | `kubeconform -strict -summary -kubernetes-version 1.34.0 infrastructure/k8s/deployment.yaml` | `7 resources - Valid: 7, Invalid: 0` |
+| Server-side validation | `kubectl apply --dry-run=server -f infrastructure/k8s/deployment.yaml` | all 7 resources accepted |
+| Rollout | `kubectl apply -f target/deployment/deployment.digest.yaml` then `kubectl rollout status deployment/hl7v2-server` | 3/3 pods Ready |
+| Probes | `kubectl exec deploy/hl7v2-server -- curl -s -o /dev/null -w '%{http_code}' http://hl7v2-server/health` | `200` (`/ready` also `200`) |
+| Non-root | `kubectl exec deploy/hl7v2-server -- id` | `uid=1000(hl7v2) gid=1000(hl7v2)` |
+| Read-only rootfs | `kubectl exec ... -- sh -c 'touch /rootfs-probe'` | `Read-only file system` |
+| Writable bundle root | `kubectl exec ... -- touch /var/lib/hl7v2/bundles/probe` | succeeds on the `emptyDir` |
+| Auth from Secret | unauth `POST /hl7/validate` vs `X-API-Key` from `hl7v2-api-key` | `401` vs authenticated response |
+| Termination | `kubectl delete pod <pod>` | `~31.7s` (SIGTERM ignored, SIGKILL at the 30s grace period) |
+
+The ephemeral cluster cannot pull `ghcr.io/...`, so the kind smoke used the
+locally loaded `hl7v2:2.0.0-local` tag by overriding the image after apply. The
+digest-pinned manifest itself was validated statically and with
+`kubectl apply --dry-run=server`.
 
 ### With Ingress
 
-```bash
-kubectl apply -f infrastructure/k8s/ingress.yaml
-```
+This repository does not ship an Ingress manifest. Terminate TLS at your own
+ingress or load balancer and point it at the `hl7v2-server` Service on port 80;
+see the nginx example under [TLS/HTTPS](#tlshttps).
 
 ### Internet-Facing gRPC Requirements
 
@@ -149,15 +256,16 @@ it lands, the ingress boundary is the enforcement point.
 # Apply all manifests
 kubectl apply -f infrastructure/k8s/
 
-# Verify deployment
-kubectl get pods -n hl7v2-system
-kubectl get svc -n hl7v2-system
+# Verify deployment (the shipped manifests have no explicit namespace, so they
+# land in the current kubectl namespace)
+kubectl get pods -l app=hl7v2-server
+kubectl get svc hl7v2-server
 
 # Check logs
-kubectl logs -n hl7v2-system -l app=hl7v2-server --tail=100 -f
+kubectl logs -l app=hl7v2-server --tail=100 -f
 
 # Port-forward for local testing
-kubectl port-forward -n hl7v2-system svc/hl7v2-server 8080:80
+kubectl port-forward svc/hl7v2-server 8080:80
 ```
 
 ### Customizing Deployment
@@ -170,7 +278,7 @@ spec:
   template:
     spec:
       containers:
-      - name: hl7v2-server
+      - name: hl7v2
         resources:
           requests:
             memory: "128Mi"
@@ -179,11 +287,13 @@ spec:
             memory: "512Mi"
             cpu: "1000m"
         env:
-        - name: HL7V2_MAX_CONCURRENT
-          value: "200"  # Increase concurrency limit
+        - name: HL7V2_MAX_BODY_SIZE
+          value: "10485760"
         - name: RUST_LOG
           value: "info"
 ```
+
+Concurrency caps are compiled in; there is no environment variable for them.
 
 Apply changes:
 
@@ -200,7 +310,6 @@ apiVersion: autoscaling/v2
 kind: HorizontalPodAutoscaler
 metadata:
   name: hl7v2-server-hpa
-  namespace: hl7v2-system
 spec:
   scaleTargetRef:
     apiVersion: apps/v1
@@ -247,6 +356,34 @@ nix run
 nix build .#docker
 docker load < result
 ```
+
+Flake evaluation was verified with Nix 2.30.2 on x86_64-linux from a path copy of
+this worktree (the git worktree `.git` file holds a Windows `gitdir:` path that
+libgit2 inside WSL cannot resolve):
+
+| Command | Result |
+| --- | --- |
+| `nix flake metadata --no-write-lock-file` | resolves `nixpkgs`, `rust-overlay`, `flake-utils` |
+| `nix flake show --no-write-lock-file` | `packages.x86_64-linux.default` = `hl7v2-rs-2.0.0`, `packages.x86_64-linux.docker` = `hl7v2-rs.tar.gz`, checks `build/cargo/format/clippy/test` |
+| `nix eval .#packages.x86_64-linux.default.version` | `2.0.0` |
+| `nix build .#packages.x86_64-linux.default` | **fails** (see below) |
+
+`nix build` fails in the build sandbox: the `utoipa-swagger-ui` build script
+downloads the Swagger UI bundle at build time and needs a network-capable
+`curl`, so the derivation aborts with
+``failed to download Swagger UI: ... "curl" command not found``. Treat
+`nix build`/`nix flake check`/`nix build .#docker` as unverified until that
+download becomes a fixed-output prefetch or the crate's vendored assets are
+enabled. `cargo build --release --locked` and the Dockerfile path are unaffected.
+
+Two further gaps to close before claiming reproducible Nix images:
+
+- There is no `flake.lock` in the repository, so inputs resolve from
+  `nixos-unstable`/`rust-overlay` at build time. Commit a `flake.lock` first.
+- A no-sudo single-user Nix install cannot be used on a host where `/nix`
+  already exists root-owned; the installer stops with `directory /nix exists,
+  but is not writable by you`. On such hosts, run the flake through the existing
+  store (for example as root in WSL) or fix ownership first.
 
 ### NixOS Module
 
@@ -305,8 +442,9 @@ policies, bundle output roots, and quarantine roots are not logged by default.
 
 ### Configuration File
 
-Set `HL7V2_CONFIG` to a TOML or YAML file. The server consumes the `[server]`
-section from the same checked config shape as `config.example.toml`.
+Set `HL7V2_CONFIG` to a TOML or YAML file. The server consumes the `[server]`,
+`[ack]`, and `[quarantine]` sections; other sections (for example `[logging]`)
+are ignored, so set log levels with `RUST_LOG` instead.
 
 Create `config.toml`:
 
@@ -314,12 +452,26 @@ Create `config.toml`:
 [server]
 host = "0.0.0.0"
 port = 8080
+bundle_output_root = "/var/lib/hl7v2/bundles"
 # api_key = "your-secret-api-key-here"
 
-[logging]
-level = "info"
-log_to_file = false
+[ack]
+mode = "original"
+accept_on = "valid"
+reject_on = ["parse_error", "validation_error"]
+include_error_text = true
+
+[quarantine]
+enabled = false
+path = "/var/lib/hl7v2/quarantine"
+write_redacted = true
+write_report = true
+write_bundle = true
 ```
+
+Environment variables win over file values (`BIND_ADDRESS`, `HL7V2_API_KEY`,
+`HL7V2_PROFILE_PATHS`, `HL7V2_BUNDLE_OUTPUT_ROOT`, `HL7V2_MAX_BODY_SIZE`,
+`HL7V2_CORS_ALLOWED_ORIGINS`).
 
 Then run:
 
@@ -327,6 +479,9 @@ Then run:
 HL7V2_CONFIG=/etc/hl7v2/config.toml hl7v2-server --print-config
 HL7V2_CONFIG=/etc/hl7v2/config.toml hl7v2-server
 ```
+
+From a source checkout, use `cargo run -q -p hl7v2-server --` in place of the
+`hl7v2-server` binary name.
 
 ## Monitoring
 
@@ -387,12 +542,24 @@ curl http://localhost:8080/health
 **Readiness Endpoint:**
 ```bash
 curl http://localhost:8080/ready
-# {"ready":true}
+# {"ready":true,"status":"ready","version":"2.0.0","checks":[...]}
 ```
+
+`/ready` returns `503` with `"ready":false` when any check fails (config parse,
+bind address, configured profiles, bundle output root writability, quarantine
+output, or the validation-report self-check).
 
 **Kubernetes Probes:**
 
 ```yaml
+startupProbe:
+  httpGet:
+    path: /health
+    port: 8080
+  periodSeconds: 2
+  timeoutSeconds: 2
+  failureThreshold: 30
+
 livenessProbe:
   httpGet:
     path: /health
@@ -409,7 +576,7 @@ readinessProbe:
   initialDelaySeconds: 5
   periodSeconds: 5
   timeoutSeconds: 3
-  failureThreshold: 2
+  failureThreshold: 3
 ```
 
 ## Security
@@ -464,7 +631,6 @@ apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
   name: hl7v2-server-policy
-  namespace: hl7v2-system
 spec:
   podSelector:
     matchLabels:
@@ -512,12 +678,9 @@ spec:
 
 ### Concurrency Limit
 
-Adjust based on capacity testing:
-
-```bash
-# Default: 100 concurrent requests
-export HL7V2_MAX_CONCURRENT="200"
-```
+Concurrency caps are compiled in (100 global, 100 per connection, 100 max
+streams, 30 s timeout); there is no environment variable for them. Shed load at
+the ingress/LB layer.
 
 See [ADR-012: Rate Limiting and Backpressure Strategy](docs/adr/0012-rate-limiting-and-backpressure.md) for guidance.
 
@@ -538,7 +701,7 @@ resources:
 **Docker:**
 
 ```bash
-docker run --cpus="1.0" --memory="512m" hl7v2-server:2.0.0
+docker run --cpus="1.0" --memory="512m" hl7v2:2.0.0-local
 ```
 
 ### Benchmarking
@@ -597,10 +760,10 @@ Stateless design enables simple horizontal scaling:
 
 ```bash
 # Kubernetes: Scale replicas
-kubectl scale deployment hl7v2-server --replicas=5 -n hl7v2-system
+kubectl scale deployment hl7v2-server --replicas=5
 
 # Verify
-kubectl get pods -n hl7v2-system
+kubectl get pods -l app=hl7v2-server
 ```
 
 ### Load Balancing

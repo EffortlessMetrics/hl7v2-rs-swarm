@@ -1,6 +1,7 @@
 //! Workspace task runner for repository automation and release checks.
 
 mod cli;
+mod deployment_image;
 mod publish;
 mod verification_surface;
 
@@ -105,6 +106,26 @@ fn main() -> Result<()> {
         Commands::CheckEvidenceArtifactsGuide => check_evidence_artifacts_guide()?,
         Commands::CheckSidecarGuide => check_sidecar_guide()?,
         Commands::CheckDeploymentProvenance => check_deployment_provenance()?,
+        Commands::RecordImageDigest {
+            image,
+            out,
+            manifest,
+        } => deployment_image::record_image_digest(
+            &image,
+            &PathBuf::from(&out),
+            manifest.as_deref().map(Path::new),
+        )?,
+        Commands::RenderDigestDeployment {
+            source,
+            receipt,
+            repository,
+            out,
+        } => deployment_image::render_digest_deployment(
+            &PathBuf::from(&source),
+            &PathBuf::from(&receipt),
+            &repository,
+            &PathBuf::from(&out),
+        )?,
         Commands::CheckSafeErrorPhiParity { include_python } => {
             check_safe_error_phi_parity(include_python)?;
         }
@@ -11490,16 +11511,18 @@ fn check_deployment_provenance() -> Result<()> {
     }
 
     let kyverno_files_checked = check_kyverno_exception_provenance(&root)?;
+    let kubernetes_files_checked = deployment_image::check_kubernetes_image_pins(&root)?;
     println!(
-        "deployment provenance OK: {} image file(s) and {} Kyverno exception file(s) checked against workspace version {}",
+        "deployment provenance OK: {} image file(s), {} Kubernetes manifest(s), and {} Kyverno exception file(s) checked against workspace version {}",
         DEPLOYMENT_PROVENANCE_PATHS.len(),
+        kubernetes_files_checked,
         kyverno_files_checked,
         workspace_version
     );
     Ok(())
 }
 
-fn workspace_package_version(root: &Path) -> Result<String> {
+pub(crate) fn workspace_package_version(root: &Path) -> Result<String> {
     let workspace_text = fs::read_to_string(root.join("Cargo.toml"))?;
     let workspace: toml::Value = toml::from_str(&workspace_text)
         .map_err(|error| anyhow!("Cargo.toml is not valid TOML: {error}"))?;
@@ -11576,6 +11599,12 @@ fn deployment_image_references_in_line(line: &str) -> Vec<String> {
 }
 
 fn docker_build_tag_image(line: &str) -> Option<String> {
+    // Only treat `-t`/`--tag` as an image tag when the line actually invokes a
+    // docker build; prose and other commands (`docker stop -t 30`) must not be
+    // read as image references.
+    if !(line.starts_with("docker build ") || line.starts_with("docker buildx build ")) {
+        return None;
+    }
     let mut tokens = line.split_whitespace();
     while let Some(token) = tokens.next() {
         if token == "-t" || token == "--tag" {
@@ -12646,6 +12675,19 @@ M\tdocs/ops/swarm-development.md
         let finding = single_deployment_provenance_finding(&findings)?;
         if !finding.reason.contains("workspace version") {
             return Err(anyhow!("unexpected finding reason: {}", finding.reason));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn deployment_provenance_ignores_tag_flags_on_non_build_commands() -> Result<()> {
+        let text =
+            "period expires (`docker stop -t 30` returned after ~32.7s with exit code 137).\n";
+        let findings = deployment_provenance_findings_for_text("DEPLOYMENT.md", text, "2.0.0");
+        if !findings.is_empty() {
+            return Err(anyhow!(
+                "non-build `-t` flag was read as an image reference: {findings:?}"
+            ));
         }
         Ok(())
     }

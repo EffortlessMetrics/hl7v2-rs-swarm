@@ -1,3 +1,66 @@
+# Version-tagged example for local/internal deployment smoke. Use a
+# digest-pinned image reference for production provenance receipts; see
+# deployment.digest.example.yaml and `cargo run -p xtask -- record-image-digest`.
+#
+# The sidecar image serves the HTTP API only (binary `hl7v2-server`). gRPC and
+# MLLP are separate `hl7v2-cli serve` modes and are not exposed by this image,
+# so no mllp/grpc container ports are declared here.
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hl7v2-config
+  labels:
+    app: hl7v2-server
+data:
+  # Consumed through HL7V2_CONFIG=/etc/hl7v2/config.toml.
+  config.toml: |
+    [server]
+    host = "0.0.0.0"
+    port = 8080
+    bundle_output_root = "/var/lib/hl7v2/bundles"
+
+    [ack]
+    mode = "original"
+    accept_on = "valid"
+    reject_on = ["parse_error", "validation_error"]
+    include_error_text = true
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hl7v2-profiles
+  labels:
+    app: hl7v2-server
+data:
+  # Loaded by readiness through HL7V2_PROFILE_PATHS. Keep in sync with
+  # profiles/generic.yaml.
+  generic.yaml: |
+    message_structure: "GENERIC"
+    version: "2.5.1"
+    segments:
+      - id: "MSH"
+      - id: "PID"
+    constraints:
+      - path: "PID.3"
+        required: true
+      - path: "PID.5"
+        components:
+          min: 2
+    valuesets:
+      - path: "PID.8"
+        name: "HL70001"
+        codes:
+          - "F"
+          - "M"
+          - "O"
+          - "U"
+          - "A"
+          - "N"
+    lengths:
+      - path: "PID.5[1].1"
+        max: 80
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -26,42 +89,49 @@ spec:
         prometheus.io/path: "/metrics"
     spec:
       serviceAccountName: hl7v2-server
+      automountServiceAccountToken: false
+      # Must exceed the server's bounded graceful-shutdown deadline once that
+      # deadline lands (recommended: grace >= deadline + 10s). Today the binary
+      # runs as PID 1 without a SIGTERM handler, so SIGTERM is ignored and the
+      # kubelet SIGKILLs the container when this period expires.
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 1000
+        runAsGroup: 1000
         fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
 
       containers:
       - name: hl7v2
         image: hl7v2-rs:2.0.0
-        # Version-tagged example for local/internal deployment smoke. Use
-        # deployment.digest.example.yaml for production provenance receipts.
         imagePullPolicy: IfNotPresent
 
         ports:
         - name: http
           containerPort: 8080
           protocol: TCP
-        - name: mllp
-          containerPort: 2575
-          protocol: TCP
-        - name: grpc
-          containerPort: 9090
-          protocol: TCP
 
         env:
         - name: RUST_LOG
           value: info
+        - name: RUST_LOG_FORMAT
+          value: json
         - name: HL7V2_CONFIG
           value: /etc/hl7v2/config.toml
-        - name: POD_NAME
+        - name: HL7V2_PROFILE_PATHS
+          value: /var/lib/hl7v2/profiles/generic.yaml
+        - name: HL7V2_MAX_BODY_SIZE
+          value: "10485760"
+        # Fail closed: create this Secret before applying the manifest.
+        #   kubectl create secret generic hl7v2-api-key \
+        #     --from-literal=api-key="$(openssl rand -base64 32)"
+        - name: HL7V2_API_KEY
           valueFrom:
-            fieldRef:
-              fieldPath: metadata.name
-        - name: POD_NAMESPACE
-          valueFrom:
-            fieldRef:
-              fieldPath: metadata.namespace
+            secretKeyRef:
+              name: hl7v2-api-key
+              key: api-key
 
         volumeMounts:
         - name: config
@@ -70,8 +140,18 @@ spec:
         - name: profiles
           mountPath: /var/lib/hl7v2/profiles
           readOnly: true
+        - name: bundles
+          mountPath: /var/lib/hl7v2/bundles
         - name: tmp
           mountPath: /tmp
+
+        startupProbe:
+          httpGet:
+            path: /health
+            port: http
+          periodSeconds: 2
+          timeoutSeconds: 2
+          failureThreshold: 30
 
         livenessProbe:
           httpGet:
@@ -100,11 +180,12 @@ spec:
             cpu: "500m"
 
         securityContext:
+          runAsNonRoot: true
           allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
           capabilities:
             drop:
             - ALL
-          readOnlyRootFilesystem: true
 
       volumes:
       - name: config
@@ -113,6 +194,8 @@ spec:
       - name: profiles
         configMap:
           name: hl7v2-profiles
+      - name: bundles
+        emptyDir: {}
       - name: tmp
         emptyDir: {}
 
@@ -143,14 +226,7 @@ spec:
     port: 80
     targetPort: http
     protocol: TCP
-  - name: mllp
-    port: 2575
-    targetPort: mllp
-    protocol: TCP
-  - name: grpc
-    port: 9090
-    targetPort: grpc
-    protocol: TCP
+    appProtocol: http
   selector:
     app: hl7v2-server
 
@@ -161,6 +237,7 @@ metadata:
   name: hl7v2-server
   labels:
     app: hl7v2-server
+automountServiceAccountToken: false
 
 ---
 apiVersion: autoscaling/v2

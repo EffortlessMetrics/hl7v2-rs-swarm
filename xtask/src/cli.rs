@@ -224,6 +224,33 @@ pub(crate) enum Commands {
     CheckSidecarGuide,
     /// Verify deployment examples avoid floating image tags
     CheckDeploymentProvenance,
+    /// Record a local Docker image digest receipt and verify manifest pinning
+    RecordImageDigest {
+        /// Local image reference, for example hl7v2:2.0.0-local
+        #[arg(long)]
+        image: String,
+        /// Receipt output path
+        #[arg(long, default_value = "target/deployment/image-digest.json")]
+        out: String,
+        /// Rendered manifest that must already be digest pinned to this image
+        #[arg(long)]
+        manifest: Option<String>,
+    },
+    /// Render the deployment manifest with a digest-pinned image reference
+    RenderDigestDeployment {
+        /// Source deployment manifest
+        #[arg(long, default_value = "infrastructure/k8s/deployment.yaml")]
+        source: String,
+        /// Image digest receipt written by `record-image-digest`
+        #[arg(long, default_value = "target/deployment/image-digest.json")]
+        receipt: String,
+        /// Registry repository used for the pinned reference
+        #[arg(long)]
+        repository: String,
+        /// Rendered manifest output path
+        #[arg(long, default_value = "target/deployment/deployment.digest.yaml")]
+        out: String,
+    },
     /// Run fixture-backed safe-error and PHI parity acceptance checks
     CheckSafeErrorPhiParity {
         /// Also run Python local-wheel smoke checks when hl7v2 is installed
