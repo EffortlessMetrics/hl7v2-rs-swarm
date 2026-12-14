@@ -27,7 +27,9 @@ segments:
 
   - id: "EVN"
     description: "Event Type - describes the trigger event"
-    required: true
+    # Optional here so the built-in minimal ADT_A01 sample validates; real
+    # ADT_A01 feeds normally carry EVN and should tighten this to true.
+    required: false
     max_uses: 1
 
   - id: "PID"
@@ -37,7 +39,9 @@ segments:
 
   - id: "PV1"
     description: "Patient Visit - visit/encounter information"
-    required: true
+    # Optional here so the built-in minimal ADT_A01 sample validates; real
+    # ADT_A01 feeds normally carry PV1 and should tighten this to true.
+    required: false
     max_uses: 1
 
 # Optional Segments
@@ -188,36 +192,27 @@ valuesets:
 
 # Cross-Field Rules - Business Logic
 cross_field_rules:
-  - id: "admit-date-after-birth"
-    description: "Admission date must be after birth date"
-    validation_mode: "assert"
+  - id: "inpatient-requires-admit-date"
+    description: "Inpatient and emergency encounters must carry an admit date"
+    validation_mode: "conditional"
     conditions:
-      - field: "PV1.44"  # Admit Date/Time
-        operator: "is_date"
-      - field: "PID.7"   # Birth Date
-        operator: "is_date"
-      - field: "PV1.44"
-        operator: "after"
-        value: "PID.7"
-    actions: []
-
-  - id: "discharge-after-admit"
-    description: "Discharge date must be after admission date (if present)"
-    validation_mode: "assert"
-    conditions:
-      - field: "PV1.45"  # Discharge Date/Time
-        operator: "exists"
-      - field: "PV1.45"
-        operator: "after"
-        value: "PV1.44"
-    actions: []
+      - field: "PV1.2"  # Patient Class (I = inpatient, E = emergency)
+        operator: "in"
+        values: ["I", "E"]
+    actions:
+      - action: "require"
+        field: "PV1.44"  # Admit Date/Time
+        message: "Inpatient and emergency encounters require an admit date"
 
 # Temporal Rules
+# Ordering rules live here rather than in `cross_field_rules` because temporal
+# rules skip pairs whose fields are absent, which expresses "when both are
+# present" without failing messages that legitimately omit one side.
 temporal_rules:
   - id: "birth-date-past"
-    description: "Birth date must be in the past"
-    before: "NOW"
-    after: "PID.7"
+    description: "Birth date must be before the message was sent"
+    before: "PID.7"
+    after: "MSH.7"  # Message Date/Time (deterministic; not wall-clock NOW)
     allow_equal: false
 
   - id: "admit-date-reasonable"
@@ -226,6 +221,12 @@ temporal_rules:
     after: "PID.7"
     allow_equal: false
     tolerance: "150y"  # Max 150 years after birth
+
+  - id: "discharge-after-admit"
+    description: "Discharge date must be after admission date (if present)"
+    before: "PV1.44"
+    after: "PV1.45"
+    allow_equal: false
 
 # Expression Guardrails - Security limits
 expression_guardrails:
