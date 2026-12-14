@@ -14,7 +14,7 @@ use std::time::Instant;
 pub fn create_test_server() -> Server {
     let config = ServerConfig {
         bind_address: "127.0.0.1:0".to_string(), // Use random port for tests
-        max_body_size: 10 * 1024 * 1024,              // 1MB
+        max_body_size: 10 * 1024 * 1024,
         api_key: None,
         cors_allowed_origins: Default::default(),
         profile_paths: Vec::new(),
