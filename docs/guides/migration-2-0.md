@@ -15,6 +15,17 @@ and are now `#[non_exhaustive]`, so struct literals fail outside the
 let spec = SegmentSpec { id: "PID".to_string() };
 ```
 
+On 1.5.0 these literals compile (note `ValueSet` has no `hl7_table` yet):
+
+```rust,ignore
+let spec = SegmentSpec { id: "PID".to_string() };
+let set = ValueSet {
+    path: "PID.5".to_string(),
+    name: "PersonName".to_string(),
+    codes: vec!["SMITH".to_string()],
+};
+```
+
 Use the new constructors instead (equivalent defaults):
 
 ```rust,ignore
