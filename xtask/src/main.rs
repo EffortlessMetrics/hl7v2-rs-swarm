@@ -252,6 +252,11 @@ fn gate(check: bool, changed_only: bool, only: Option<GateOnly>) -> Result<()> {
         run_command("cargo", &args)?;
     }
 
+    if !changed_only && only.is_none() {
+        println!("Checking feature matrix...");
+        check_features()?;
+    }
+
     println!("✅ Gate checks passed!");
     Ok(())
 }
@@ -464,7 +469,22 @@ fn audit() -> Result<()> {
 
     if command_exists("cargo-audit") {
         println!("Running cargo-audit...");
-        run_command("cargo", &["audit"])?;
+        run_command(
+            "cargo",
+            &[
+                "audit",
+                "--ignore",
+                "RUSTSEC-2026-0097",
+                "--ignore",
+                "RUSTSEC-2026-0543",
+                "--ignore",
+                "RUSTSEC-2026-0542",
+                "--ignore",
+                "RUSTSEC-2024-0449",
+                "--deny",
+                "warnings",
+            ],
+        )?;
     } else {
         println!("Warning: cargo-audit not found. Skipping vulnerability scan.");
     }

@@ -24,7 +24,7 @@ pub(crate) enum GateOnly {
 
 #[derive(Subcommand)]
 pub(crate) enum Commands {
-    /// Run all checks (format, lint, test compilation; CI runs the tests)
+    /// Run all checks (format, lint, test compilation, feature matrix; CI runs the tests)
     Gate {
         /// Run in check mode (no mutation, strict CI parity)
         #[arg(long)]

@@ -146,8 +146,8 @@ impl Hl7Service for Hl7ServiceImpl {
         }
 
         let summary = Some(ValidationSummary {
-            error_count: errors.len() as i32,
-            warning_count: warnings.len() as i32,
+            error_count: usize_to_i32(errors.len()),
+            warning_count: usize_to_i32(warnings.len()),
             info_count: 0,
         });
 
@@ -1385,8 +1385,8 @@ fn proto_validation_report_from_rust(report: &hl7v2::ValidationReport) -> Valida
         valid: report.valid,
         message_type: report.message_type.clone(),
         profile: report.profile.clone(),
-        segment_count: report.segment_count as i32,
-        issue_count: report.issue_count as i32,
+        segment_count: usize_to_i32(report.segment_count),
+        issue_count: usize_to_i32(report.issue_count),
         issues: report
             .issues
             .iter()
@@ -1407,8 +1407,8 @@ fn proto_validation_report_v2_from_rust(report: &hl7v2::ValidationReportV2) -> V
             .profile_identity
             .as_ref()
             .map(proto_validation_report_profile_identity_from_rust),
-        segment_count: report.segment_count as i32,
-        issue_count: report.issue_count as i32,
+        segment_count: usize_to_i32(report.segment_count),
+        issue_count: usize_to_i32(report.issue_count),
         issues: report
             .issues
             .iter()
@@ -1437,8 +1437,8 @@ fn proto_validation_report_issue_from_rust(
         path: issue.path.clone(),
         rule_id: issue.rule_id.clone(),
         message: issue.message.clone(),
-        segment_index: issue.segment_index.map(|value| value as u32),
-        field_index: issue.field_index.map(|value| value as u32),
+        segment_index: issue.segment_index.map(usize_to_u32),
+        field_index: issue.field_index.map(usize_to_u32),
     }
 }
 

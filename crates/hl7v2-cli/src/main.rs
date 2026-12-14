@@ -5,7 +5,6 @@
     clippy::allow_attributes,
     clippy::allow_attributes_without_reason,
     clippy::indexing_slicing,
-    clippy::unchecked_time_subtraction,
     clippy::uninlined_format_args,
     clippy::unnecessary_debug_formatting,
     reason = "pre-existing CLI reporting and table-rendering debt is tracked in policy/clippy-debt.toml"
@@ -338,7 +337,7 @@ enum ExpectedReportCandidate {
 }
 
 #[tokio::main]
-async fn main() {
+async fn main() -> process::ExitCode {
     // Initialize tracing for server mode
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -613,8 +612,10 @@ async fn main() {
 
     if let Err(e) = result {
         eprintln!("Error: {}", e);
-        process::exit(classify_cli_error(e.as_ref()));
+        let code = u8::try_from(classify_cli_error(e.as_ref())).unwrap_or(1);
+        return process::ExitCode::from(code);
     }
+    process::ExitCode::SUCCESS
 }
 
 fn normalize_cli_args(mut args: Vec<String>) -> Vec<String> {
@@ -1283,7 +1284,7 @@ fn parse_command(
         parse(&contents)?
     };
 
-    let parse_time = monitor.elapsed() - read_time;
+    let parse_time = monitor.elapsed().saturating_sub(read_time);
     monitor.record_metric("Message parsing", parse_time);
 
     // Count segments
@@ -1311,7 +1312,10 @@ fn parse_command(
     } else {
         // Default JSON output
         let json_value = to_json(&message);
-        let json_conversion_time = monitor.elapsed() - read_time - parse_time;
+        let json_conversion_time = monitor
+            .elapsed()
+            .saturating_sub(read_time)
+            .saturating_sub(parse_time);
         monitor.record_metric("JSON conversion", json_conversion_time);
 
         // Output JSON
@@ -1322,7 +1326,10 @@ fn parse_command(
         }
     }
 
-    let output_time = monitor.elapsed() - read_time - parse_time;
+    let output_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time);
     monitor.record_metric("Output", output_time);
 
     // Show summary if requested
@@ -1373,7 +1380,7 @@ fn norm_command(
         parse(&contents)?
     };
 
-    let parse_time = monitor.elapsed() - read_time;
+    let parse_time = monitor.elapsed().saturating_sub(read_time);
     monitor.record_metric("Message parsing", parse_time);
 
     // Count segments before normalization
@@ -1393,7 +1400,10 @@ fn norm_command(
         original_bytes
     };
 
-    let normalize_time = monitor.elapsed() - read_time - parse_time;
+    let normalize_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time);
     monitor.record_metric("Message normalization", normalize_time);
 
     // Add MLLP framing if requested
@@ -1403,15 +1413,23 @@ fn norm_command(
         normalized_bytes
     };
 
-    let mllp_time = monitor.elapsed() - read_time - parse_time - normalize_time;
+    let mllp_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time)
+        .saturating_sub(normalize_time);
     monitor.record_metric("MLLP processing", mllp_time);
 
     // Write to output file or stdout
     if let Some(output_path) = output {
         fs::write(output_path, &output_bytes)?;
         if summary {
-            let write_time =
-                monitor.elapsed() - read_time - parse_time - normalize_time - mllp_time;
+            let write_time = monitor
+                .elapsed()
+                .saturating_sub(read_time)
+                .saturating_sub(parse_time)
+                .saturating_sub(normalize_time)
+                .saturating_sub(mllp_time);
             monitor.record_metric("File write", write_time);
 
             println!();
@@ -1428,8 +1446,12 @@ fn norm_command(
     } else {
         std::io::stdout().write_all(&output_bytes)?;
         if summary {
-            let write_time =
-                monitor.elapsed() - read_time - parse_time - normalize_time - mllp_time;
+            let write_time = monitor
+                .elapsed()
+                .saturating_sub(read_time)
+                .saturating_sub(parse_time)
+                .saturating_sub(normalize_time)
+                .saturating_sub(mllp_time);
             monitor.record_metric("Output write", write_time);
 
             println!();
@@ -1477,26 +1499,37 @@ fn val_command(
         parse(&contents)?
     };
 
-    let parse_time = monitor.elapsed() - read_time;
+    let parse_time = monitor.elapsed().saturating_sub(read_time);
     monitor.record_metric("Message parsing", parse_time);
 
     // Read the profile YAML file
     let profile_yaml = fs::read_to_string(profile)?;
 
-    let read_profile_time = monitor.elapsed() - read_time - parse_time;
+    let read_profile_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time);
     monitor.record_metric("Profile read", read_profile_time);
 
     // Load the profile
     let loaded_profile = load_profile(&profile_yaml)?;
 
-    let load_profile_time = monitor.elapsed() - read_time - parse_time - read_profile_time;
+    let load_profile_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time)
+        .saturating_sub(read_profile_time);
     monitor.record_metric("Profile loading", load_profile_time);
 
     // Validate the message
     let results = validate(&message, &loaded_profile);
 
-    let validation_time =
-        monitor.elapsed() - read_time - parse_time - read_profile_time - load_profile_time;
+    let validation_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time)
+        .saturating_sub(read_profile_time)
+        .saturating_sub(load_profile_time);
     monitor.record_metric("Message validation", validation_time);
 
     // Build validation report
@@ -2698,7 +2731,7 @@ fn stats_command(
         parse(&contents)?
     };
 
-    let parse_time = monitor.elapsed() - read_time;
+    let parse_time = monitor.elapsed().saturating_sub(read_time);
     monitor.record_metric("Message parsing", parse_time);
 
     // Collect statistics
@@ -2710,7 +2743,10 @@ fn stats_command(
     let report_output = format_stats_report(&stats_report, format)?;
     println!("{}", report_output);
 
-    let output_time = monitor.elapsed() - read_time - parse_time;
+    let output_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time);
     monitor.record_metric("Output", output_time);
 
     Ok(())
@@ -2740,7 +2776,7 @@ fn ack_command(
         parse(&contents)?
     };
 
-    let parse_time = monitor.elapsed() - read_time;
+    let parse_time = monitor.elapsed().saturating_sub(read_time);
     monitor.record_metric("Message parsing", parse_time);
 
     // Convert ACK code
@@ -2756,7 +2792,10 @@ fn ack_command(
     // Generate ACK
     let ack_message = ack(&message, ack_code)?; // Remove the extra parameter
 
-    let ack_generation_time = monitor.elapsed() - read_time - parse_time;
+    let ack_generation_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time);
     monitor.record_metric("ACK generation", ack_generation_time);
 
     // Write ACK message
@@ -2766,15 +2805,23 @@ fn ack_command(
         write(&ack_message)
     };
 
-    let mllp_processing_time = monitor.elapsed() - read_time - parse_time - ack_generation_time;
+    let mllp_processing_time = monitor
+        .elapsed()
+        .saturating_sub(read_time)
+        .saturating_sub(parse_time)
+        .saturating_sub(ack_generation_time);
     monitor.record_metric("MLLP processing", mllp_processing_time);
 
     std::io::stdout().write_all(&ack_bytes)?;
 
     // Show summary if requested
     if summary {
-        let write_time =
-            monitor.elapsed() - read_time - parse_time - ack_generation_time - mllp_processing_time;
+        let write_time = monitor
+            .elapsed()
+            .saturating_sub(read_time)
+            .saturating_sub(parse_time)
+            .saturating_sub(ack_generation_time)
+            .saturating_sub(mllp_processing_time);
         monitor.record_metric("Output write", write_time);
 
         println!();
@@ -3142,20 +3189,26 @@ fn gen_command(
     // Parse the template from YAML
     let template: Template = serde_yaml::from_str(&template_yaml)?;
 
-    let parse_template_time = monitor.elapsed() - read_template_time;
+    let parse_template_time = monitor.elapsed().saturating_sub(read_template_time);
     monitor.record_metric("Template parsing", parse_template_time);
 
     // Generate messages
     let messages = generate(&template, seed, count)?;
 
-    let generation_time = monitor.elapsed() - read_template_time - parse_template_time;
+    let generation_time = monitor
+        .elapsed()
+        .saturating_sub(read_template_time)
+        .saturating_sub(parse_template_time);
     monitor.record_metric("Message generation", generation_time);
 
     // Create output directory if it doesn't exist
     fs::create_dir_all(out)?;
 
-    let create_dir_time =
-        monitor.elapsed() - read_template_time - parse_template_time - generation_time;
+    let create_dir_time = monitor
+        .elapsed()
+        .saturating_sub(read_template_time)
+        .saturating_sub(parse_template_time)
+        .saturating_sub(generation_time);
     monitor.record_metric("Directory creation", create_dir_time);
 
     // Write each message to a separate file
@@ -3170,11 +3223,12 @@ fn gen_command(
         written_files += 1;
     }
 
-    let write_time = monitor.elapsed()
-        - read_template_time
-        - parse_template_time
-        - generation_time
-        - create_dir_time;
+    let write_time = monitor
+        .elapsed()
+        .saturating_sub(read_template_time)
+        .saturating_sub(parse_template_time)
+        .saturating_sub(generation_time)
+        .saturating_sub(create_dir_time);
     monitor.record_metric("File writing", write_time);
 
     if stats {
