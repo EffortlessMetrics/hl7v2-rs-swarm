@@ -951,8 +951,59 @@ fn validate_hl7_table(msg: &Message, table: &HL7Table, profile: &Profile, issues
     }
 }
 
+/// Parse a temporal tolerance string such as `30s`, `5m`, `2h`, or `1d` into a
+/// [`chrono::Duration`].
+///
+/// The accepted grammar is a non-negative integer followed by a single-character
+/// unit suffix (`s`econds, `m`inutes, `h`ours, `d`ays). Returns `None` for
+/// empty, negative, non-numeric, unknown-unit, or overflowing values so callers
+/// can decide how to treat a malformed value.
+pub(super) fn parse_tolerance(raw: &str) -> Option<chrono::Duration> {
+    // Split off the final *character* (not byte) so a multi-byte unit such as
+    // "5€" cannot land mid-codepoint and panic in a byte-indexed split.
+    let mut chars = raw.trim().chars();
+    let unit = chars.next_back()?;
+    let amount: i64 = chars.as_str().parse().ok()?;
+    if amount < 0 {
+        return None;
+    }
+    match unit {
+        's' => chrono::Duration::try_seconds(amount),
+        'm' => chrono::Duration::try_minutes(amount),
+        'h' => chrono::Duration::try_hours(amount),
+        'd' => chrono::Duration::try_days(amount),
+        _ => None,
+    }
+}
+
 /// Validate temporal rule (date/time relationships)
 fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<Issue>) {
+    // A configured tolerance widens the allowed window: `before` may be up to
+    // `tolerance` later than `after` (for example, to absorb clock skew between
+    // two feeds) and still be considered compliant. A malformed tolerance is
+    // treated as zero here; `lint_temporal_rule` surfaces the bad value at
+    // authoring time so it is not silently ignored.
+    let tolerance = rule
+        .tolerance
+        .as_deref()
+        .and_then(parse_tolerance)
+        .unwrap_or_else(chrono::Duration::zero);
+
+    // Is this ordered pair a violation? A reverse delta up to and *including*
+    // the tolerance is compliant; `allow_equal` governs only exact equality at
+    // `after` (the zero-delta baseline), independent of the tolerance window.
+    // Shared by the search predicate and the final check so the two cannot
+    // drift. If adding the tolerance would overflow the calendar, the deadline
+    // is clamped to the maximum representable instant so the full tolerance is
+    // preserved rather than silently dropped.
+    let violates = |before_time: chrono::DateTime<chrono::Utc>,
+                    after_time: chrono::DateTime<chrono::Utc>| {
+        let deadline = after_time
+            .checked_add_signed(tolerance)
+            .unwrap_or(chrono::DateTime::<chrono::Utc>::MAX_UTC);
+        before_time > deadline || (!rule.allow_equal && before_time == after_time)
+    };
+
     if let Some((before_value, after_value)) = first_condition_pair_matching(
         msg,
         &rule.before,
@@ -964,11 +1015,7 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
                 return true;
             };
 
-            if rule.allow_equal {
-                before_time > after_time
-            } else {
-                before_time >= after_time
-            }
+            violates(before_time, after_time)
         },
     ) {
         let (Some(before_time), Some(after_time)) =
@@ -985,13 +1032,7 @@ fn validate_temporal_rule(msg: &Message, rule: &TemporalRule, issues: &mut Vec<I
             return;
         };
 
-        let is_valid = if rule.allow_equal {
-            before_time <= after_time
-        } else {
-            before_time < after_time
-        };
-
-        if !is_valid {
+        if violates(before_time, after_time) {
             issues.push(Issue::error(
                 "TEMPORAL_RULE_VIOLATION",
                 Some(rule.before.clone()),
@@ -1452,10 +1493,20 @@ fn evaluate_custom_rule_simple(msg: &Message, rule: &CustomRule, issues: &mut Ve
         // Pattern: "field(PATH).matches_regex('PATTERN')"
         if let Some(path_end) = rule.script.find(").matches_regex(") {
             let path = &rule.script[6..path_end];
-            // Extract the regex pattern
-            let pattern_part = &rule.script[path_end + 15..];
-            if pattern_part.starts_with('\'') && pattern_part.ends_with("')") {
-                let pattern = &pattern_part[1..pattern_part.len() - 2];
+            // Extract the regex pattern. `").matches_regex("` is 16 bytes, so
+            // skip 16 (not 15) to land on the opening quote of the pattern;
+            // using 15 retains the leading `(`, which makes the `starts_with('\'')`
+            // guard below always fail and silently drops the rule.
+            let pattern_part = &rule.script[path_end + 16..];
+            // `ends_with("')")` only guarantees `len() >= 2`; a degenerate
+            // `pattern_part == "')"` satisfies both the `starts_with`/`ends_with`
+            // guards while `len() - 2 == 0`, so slicing `[1..0]` would panic
+            // (`begin > end`). Use `get(..)`, which yields `None` for that
+            // ill-ordered range, so the malformed rule is simply skipped.
+            if pattern_part.starts_with('\'')
+                && pattern_part.ends_with("')")
+                && let Some(pattern) = pattern_part.get(1..pattern_part.len() - 2)
+            {
                 // Simple regex matching (in a real implementation, we would use regex crate)
                 if let Some(value) = first_condition_value_matching(msg, path, |value| {
                     !value.contains(pattern) && pattern != ".*"

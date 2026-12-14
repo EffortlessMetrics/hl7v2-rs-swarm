@@ -432,6 +432,180 @@ temporal_rules:
     }
 
     #[test]
+    fn test_temporal_rule_tolerance_absorbs_small_reverse_delta() {
+        // PV1.10 is 30s *after* ORC.4 (the "wrong" order), but a 5m tolerance
+        // widens the allowed window, so it must be treated as compliant.
+        let mut msg = String::new();
+        msg.push_str("MSH|^~\\&|SND|SF|RCV|RF|20250101000000||ADT^A01|MSG1|P|2.5.1\r");
+        msg.push_str("PID|1||123456^^^HOSP^MR||Doe^John||19800101|M\r");
+        msg.push_str("PV1|1|O|CLINIC|||||||20250101000030\r");
+        msg.push_str("ORC|RE|||20250101000000\r");
+
+        let y = r#"
+message_structure: "temporal_tolerance"
+version: "2.5.1"
+segments:
+  - id: "PID"
+  - id: "PV1"
+  - id: "ORC"
+temporal_rules:
+  - id: "date-before-date"
+    description: "PV1 should be before ORC within tolerance"
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "5m"
+"#;
+
+        let p: Profile = load_profile(y).unwrap();
+        let message = parse(msg.as_bytes()).unwrap();
+        let probs = validate(&message, &p);
+
+        assert!(
+            probs.is_empty(),
+            "tolerance should absorb the 30s reverse delta: {probs:?}"
+        );
+    }
+
+    #[test]
+    fn test_temporal_rule_tolerance_smaller_than_delta_still_violates() {
+        // Same 30s reverse delta, but a 10s tolerance is too small, so the
+        // violation must still be reported.
+        let mut msg = String::new();
+        msg.push_str("MSH|^~\\&|SND|SF|RCV|RF|20250101000000||ADT^A01|MSG1|P|2.5.1\r");
+        msg.push_str("PID|1||123456^^^HOSP^MR||Doe^John||19800101|M\r");
+        msg.push_str("PV1|1|O|CLINIC|||||||20250101000030\r");
+        msg.push_str("ORC|RE|||20250101000000\r");
+
+        let y = r#"
+message_structure: "temporal_tolerance"
+version: "2.5.1"
+segments:
+  - id: "PID"
+  - id: "PV1"
+  - id: "ORC"
+temporal_rules:
+  - id: "date-before-date"
+    description: "PV1 should be before ORC within tolerance"
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "10s"
+"#;
+
+        let p: Profile = load_profile(y).unwrap();
+        let message = parse(msg.as_bytes()).unwrap();
+        let probs = validate(&message, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "expected violation beyond tolerance: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "TEMPORAL_RULE_VIOLATION");
+    }
+
+    #[test]
+    fn test_temporal_rule_tolerance_boundary_is_inclusive() {
+        // PV1.10 is exactly `tolerance` (30s) later than ORC.4. "up to
+        // tolerance" is inclusive, so with allow_equal defaulting to false this
+        // must be compliant (the allow_equal flag governs only exact equality at
+        // ORC.4, not the tolerance boundary).
+        let mut msg = String::new();
+        msg.push_str("MSH|^~\\&|SND|SF|RCV|RF|20250101000000||ADT^A01|MSG1|P|2.5.1\r");
+        msg.push_str("PID|1||123456^^^HOSP^MR||Doe^John||19800101|M\r");
+        msg.push_str("PV1|1|O|CLINIC|||||||20250101000030\r");
+        msg.push_str("ORC|RE|||20250101000000\r");
+
+        let y = r#"
+message_structure: "temporal_tolerance"
+version: "2.5.1"
+segments:
+  - id: "PID"
+  - id: "PV1"
+  - id: "ORC"
+temporal_rules:
+  - id: "date-before-date"
+    description: "PV1 should be before ORC within tolerance"
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "30s"
+"#;
+
+        let p: Profile = load_profile(y).unwrap();
+        let message = parse(msg.as_bytes()).unwrap();
+        let probs = validate(&message, &p);
+
+        assert!(
+            probs.is_empty(),
+            "a reverse delta exactly equal to the tolerance must be accepted: {probs:?}"
+        );
+    }
+
+    #[test]
+    fn test_temporal_rule_tolerance_overflow_clamps_to_max() {
+        // A tolerance so large that `after + tolerance` overflows the calendar
+        // must clamp the deadline to the maximum instant (so `before` stays
+        // within tolerance), not silently collapse back to a zero window.
+        let mut msg = String::new();
+        msg.push_str("MSH|^~\\&|SND|SF|RCV|RF|20250101000000||ADT^A01|MSG1|P|2.5.1\r");
+        msg.push_str("PID|1||123456^^^HOSP^MR||Doe^John||19800101|M\r");
+        msg.push_str("PV1|1|O|CLINIC|||||||20250101000030\r");
+        msg.push_str("ORC|RE|||20250101000000\r");
+
+        let y = r#"
+message_structure: "temporal_tolerance"
+version: "2.5.1"
+segments:
+  - id: "PID"
+  - id: "PV1"
+  - id: "ORC"
+temporal_rules:
+  - id: "date-before-date"
+    description: "PV1 should be before ORC within tolerance"
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "200000000d"
+"#;
+
+        let p: Profile = load_profile(y).unwrap();
+        let message = parse(msg.as_bytes()).unwrap();
+        let probs = validate(&message, &p);
+
+        assert!(
+            probs.is_empty(),
+            "an overflowing tolerance must clamp the deadline, not drop it: {probs:?}"
+        );
+    }
+
+    #[test]
+    fn test_parse_tolerance_grammar_and_malformed_inputs() {
+        use super::super::validation::parse_tolerance;
+
+        assert_eq!(parse_tolerance("30s"), chrono::Duration::try_seconds(30));
+        assert_eq!(parse_tolerance("5m"), chrono::Duration::try_minutes(5));
+        assert_eq!(parse_tolerance("2h"), chrono::Duration::try_hours(2));
+        assert_eq!(parse_tolerance("1d"), chrono::Duration::try_days(1));
+        assert_eq!(parse_tolerance(" 5m "), chrono::Duration::try_minutes(5));
+        assert_eq!(parse_tolerance("0s"), chrono::Duration::try_seconds(0));
+
+        // Malformed values must return None without panicking. "5€" and "€" in
+        // particular exercise the multi-byte-character boundary path.
+        for bad in [
+            "",
+            "  ",
+            "5",
+            "m",
+            "5min",
+            "-5m",
+            "5x",
+            "€",
+            "5€",
+            "9999999999999999999d",
+        ] {
+            assert_eq!(parse_tolerance(bad), None, "expected None for {bad:?}");
+        }
+    }
+
+    #[test]
     fn debug_compare_same_dates() {
         let date_str = "20241201";
         let ts1 = parse_hl7_ts_with_precision(date_str).unwrap();
@@ -1069,6 +1243,43 @@ OBX|1|ST|FLAG^Flag||text|unit|range|{value}|||F\r"
     }
 
     #[test]
+    fn test_custom_rule_matches_regex_fallback_is_not_silently_dropped() {
+        // When a custom_rule's regex is not compilable, the primary
+        // script evaluator returns Err and `validate_custom_rule` defers to
+        // `evaluate_custom_rule_simple`. An off-by-one in that fallback's
+        // slice offset (`+15` vs the 16-byte `").matches_regex("`) used to
+        // retain a leading `(`, making the branch's `starts_with('\'')` guard
+        // always fail so the rule was silently skipped. With the offset fixed,
+        // the fallback performs its best-effort literal match and surfaces a
+        // violation instead of passing every message.
+        let y = r#"
+message_structure: "oru_regex_fallback"
+version: "2.5.1"
+segments:
+  - id: "OBX"
+custom_rules:
+  - id: "regex-fallback"
+    description: ""
+    script: "field(OBX.8).matches_regex('[bad')"
+"#;
+        let msg = parse(
+            b"MSH|^~\\&|LAB|FAC|EHR|FAC|20250101000000||ORU^R01|MSG1|P|2.5.1\r\
+OBX|1|ST|FLAG^Flag||text|unit|range|hello|||F\r",
+        )
+        .unwrap();
+        let p: Profile = load_profile(y).unwrap();
+        let probs = validate(&msg, &p);
+
+        assert_eq!(
+            probs.len(),
+            1,
+            "invalid-regex custom rule must not be silently dropped: {probs:?}"
+        );
+        assert_eq!(probs[0].code, "CUSTOM_RULE_VIOLATION");
+        assert_eq!(probs[0].path.as_deref(), Some("OBX.8"));
+    }
+
+    #[test]
     fn test_custom_rule_field_equality_checks_later_repetitions() {
         let y = r#"
 message_structure: "oru_custom_pair_repetitions"
@@ -1178,6 +1389,35 @@ custom_rules:
         let probs = validate(&msg, &p);
         // This should pass because "Doe" has more than 1 character
         assert!(probs.is_empty(), "unexpected problems: {probs:?}");
+    }
+
+    #[test]
+    fn custom_rule_matches_regex_degenerate_pattern_does_not_panic() {
+        use super::super::CustomRule;
+
+        // Regression: a `matches_regex` custom rule whose pattern content is a
+        // lone quote (`field(PID.5).matches_regex(')`) yields `pattern_part ==
+        // "')"`, which satisfies the `starts_with('\'')`/`ends_with("')")`
+        // guards while `len() - 2 == 0`. The old code then sliced `[1..0]` and
+        // panicked (`begin > end`). `validate` must skip the malformed rule and
+        // return normally.
+        let msg = parse(adt_a01_msg().as_bytes()).unwrap();
+        let profile = Profile {
+            custom_rules: vec![CustomRule {
+                id: "degenerate".to_string(),
+                description: String::new(),
+                script: "field(PID.5).matches_regex(')".to_string(),
+            }],
+            ..Profile::default()
+        };
+
+        let issues = validate(&msg, &profile);
+        assert!(
+            issues
+                .iter()
+                .all(|issue| issue.code != "CUSTOM_RULE_VIOLATION"),
+            "malformed regex rule should be skipped, got: {issues:?}"
+        );
     }
 }
 
@@ -1444,6 +1684,100 @@ table_precedence:
                 .issues
                 .iter()
                 .any(|issue| issue.severity == ProfileLintSeverity::Error)
+        );
+    }
+
+    #[test]
+    fn test_lint_profile_yaml_accepts_numeric_and_missing_operators() {
+        // These operators are evaluated by check_rule_condition, so the linter
+        // must recognize them rather than flagging unknown_rule_condition_operator.
+        let y = r#"
+message_structure: "xfield_operators"
+version: "2.5.1"
+segments:
+  - id: "OBX"
+cross_field_rules:
+  - id: "gt-rule"
+    description: ""
+    conditions:
+      - field: "OBX.5"
+        operator: "gt"
+        value: "5"
+    actions: []
+  - id: "lt-rule"
+    description: ""
+    conditions:
+      - field: "OBX.5"
+        operator: "lt"
+        value: "50"
+    actions: []
+  - id: "ge-rule"
+    description: ""
+    conditions:
+      - field: "OBX.5"
+        operator: "ge"
+        value: "5"
+    actions: []
+  - id: "le-rule"
+    description: ""
+    conditions:
+      - field: "OBX.5"
+        operator: "le"
+        value: "50"
+    actions: []
+  - id: "missing-rule"
+    description: ""
+    conditions:
+      - field: "OBX.99"
+        operator: "missing"
+    actions: []
+"#;
+
+        let report = lint_profile_yaml(y);
+
+        assert!(
+            !report
+                .issues
+                .iter()
+                .any(|issue| issue.code == "unknown_rule_condition_operator"),
+            "numeric/missing operators must be recognized by the linter: {report:?}"
+        );
+    }
+
+    #[test]
+    fn test_lint_profile_yaml_flags_malformed_temporal_tolerance() {
+        let y = r#"
+message_structure: "temporal_tolerance_lint"
+version: "2.5.1"
+segments:
+  - id: "PV1"
+  - id: "ORC"
+temporal_rules:
+  - id: "bad-tolerance"
+    description: ""
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "5min"
+  - id: "good-tolerance"
+    description: ""
+    before: "PV1.10"
+    after: "ORC.4"
+    tolerance: "5m"
+"#;
+
+        let report = lint_profile_yaml(y);
+        let tolerance_issues: Vec<&str> = report
+            .issues
+            .iter()
+            .filter(|issue| issue.code == "invalid_temporal_tolerance")
+            .filter_map(|issue| issue.path.as_deref())
+            .collect();
+
+        // Only the malformed "5min" tolerance is flagged; the valid "5m" is not.
+        assert_eq!(
+            tolerance_issues,
+            vec!["temporal_rules[0].tolerance"],
+            "unexpected tolerance lint issues: {report:?}"
         );
     }
 

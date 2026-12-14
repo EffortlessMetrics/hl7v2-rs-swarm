@@ -421,6 +421,9 @@ fn get_msh_field<'a>(
     subcomponent: Option<usize>,
 ) -> Option<&'a str> {
     if field_index == 0 {
+        // Field index 0 is not addressable; guard before the `field_index - 2`
+        // subtraction below to avoid an arithmetic-underflow panic on
+        // programmatically constructed paths that bypass `parse_located_path`.
         return None;
     }
     if field_index == 1 {
@@ -532,6 +535,9 @@ fn get_msh_field_presence(
     subcomponent: Option<usize>,
 ) -> Presence {
     if field_index == 0 {
+        // Field index 0 is not addressable; guard before the `field_index - 2`
+        // subtraction below to avoid an arithmetic-underflow panic on
+        // programmatically constructed paths that bypass `parse_located_path`.
         return Presence::Missing;
     }
     if field_index == 1 {
