@@ -617,7 +617,7 @@ fn check_lint_policy() -> Result<()> {
     ensure_policy_flags(&policy_text)?;
     ensure_no_test_carveouts(&clippy_toml)?;
     ensure_workspace_lint_inheritance(&root, &policy_text)?;
-    ensure_debt_receipts(&policy_debt)?;
+    ensure_debt_receipts(&root, &policy_debt, &manifest_lints)?;
     ensure_clippy_exceptions(&policy_exceptions)?;
 
     println!("✅ Lint policy checks passed!");
@@ -637,6 +637,7 @@ fn policy_report() -> Result<()> {
         .ok_or_else(|| anyhow!("policy/clippy-lints.toml is missing msrv"))?;
     let active_lints = parse_policy_lints(&policy_text, "active")?;
     let planned_lints = parse_policy_lints(&policy_text, "planned")?;
+    let manifest_lints = parse_workspace_lints(&cargo_text);
     let required_packages =
         string_array_after(&policy_text, "[rollout]", "required_inheriting_packages").ok_or_else(
             || anyhow!("policy/clippy-lints.toml is missing rollout.required_inheriting_packages"),
@@ -645,7 +646,7 @@ fn policy_report() -> Result<()> {
         string_array_after(&policy_text, "[rollout]", "staged_inheriting_packages").ok_or_else(
             || anyhow!("policy/clippy-lints.toml is missing rollout.staged_inheriting_packages"),
         )?;
-    let debt_count = table_array_entries(&debt_text, "[[debt]]").len();
+    let debt_receipts = parse_debt_receipts(&debt_text)?;
     let exception_count = parse_clippy_exceptions(&exceptions_text)?.len();
 
     let no_panic_text = fs::read_to_string(root.join("policy/no-panic-allowlist.toml"))?;
@@ -704,7 +705,28 @@ fn policy_report() -> Result<()> {
         required_packages.join(", ")
     );
     println!("  Staged packages: {}", staged_packages.join(", "));
-    println!("  Debt receipts: {debt_count}");
+    let today = today_iso();
+    let debt_problems = debt_receipt_problems(&root, &debt_receipts, &manifest_lints, &today);
+    println!("  Debt receipts: {}", debt_receipts.len());
+    for receipt in &debt_receipts {
+        println!(
+            "    {:<18} {:<32} {}",
+            debt_receipt_status(receipt, &today),
+            receipt.lint,
+            receipt.path
+        );
+    }
+    if debt_problems.is_empty() {
+        println!("  Debt receipt problems: 0");
+    } else {
+        println!(
+            "  Debt receipt problems: {} (run `cargo run -p xtask -- check-lint-policy`)",
+            debt_problems.len()
+        );
+        for problem in &debt_problems {
+            println!("    actionable: {problem}");
+        }
+    }
     println!("  Retained exceptions: {exception_count}");
     println!();
     println!("No-panic policy");
@@ -858,30 +880,213 @@ fn ensure_workspace_lint_inheritance(root: &Path, policy_text: &str) -> Result<(
     Ok(())
 }
 
-fn ensure_debt_receipts(policy_debt: &Path) -> Result<()> {
+/// Expiry window `policy-report` treats as action-needed.
+const DEBT_RECEIPT_WARN_DAYS: i64 = 90;
+
+/// Rustc lints that are recorded as debt even though they do not appear in the
+/// workspace lint surface: `dead_code` is warn-by-default, and `missing_docs`
+/// is allow-by-default but activated by the `#[expect]` on the generated module.
+const RUSTC_DEFAULT_LINTS: &[&str] = &["dead_code", "missing_docs"];
+
+/// One expiring lint-debt receipt from `policy/clippy-debt.toml`.
+struct DebtReceipt {
+    number: usize,
+    lint: String,
+    path: String,
+    expires: String,
+}
+
+fn ensure_debt_receipts(
+    root: &Path,
+    policy_debt: &Path,
+    manifest_lints: &BTreeMap<String, String>,
+) -> Result<()> {
     let text = fs::read_to_string(policy_debt)?;
-    for (index, entry) in table_array_entries(&text, "[[debt]]").iter().enumerate() {
-        let entry_number = index
+    let receipts = parse_debt_receipts(&text)?;
+    let problems = debt_receipt_problems(root, &receipts, manifest_lints, &today_iso());
+    if !problems.is_empty() {
+        for problem in &problems {
+            eprintln!("lint policy: {problem}");
+        }
+        return Err(anyhow!(
+            "policy/clippy-debt.toml has {} actionable receipt problem(s); fix the receipt or remove it",
+            problems.len()
+        ));
+    }
+    Ok(())
+}
+
+/// Parse and shape-check every `[[debt]]` receipt in `policy/clippy-debt.toml`.
+fn parse_debt_receipts(text: &str) -> Result<Vec<DebtReceipt>> {
+    let mut receipts = Vec::new();
+    for (index, entry) in table_array_entries(text, "[[debt]]").iter().enumerate() {
+        let number = index
             .checked_add(1)
             .ok_or_else(|| anyhow!("debt entry index overflow"))?;
-        for key in ["lint", "path", "owner", "reason", "expires"] {
-            if top_level_quoted_value(entry, key).is_none() {
-                return Err(anyhow!(
-                    "policy/clippy-debt.toml debt entry {entry_number} is missing required field `{key}`"
-                ));
+        let field = |key: &str| {
+            top_level_quoted_value(entry, key).ok_or_else(|| {
+                anyhow!(
+                    "policy/clippy-debt.toml debt entry {number} is missing required field `{key}`"
+                )
+            })
+        };
+        let lint = field("lint")?;
+        let path = field("path")?;
+        let expires = field("expires")?;
+        field("owner")?;
+        field("reason")?;
+        receipts.push(DebtReceipt {
+            number,
+            lint,
+            path,
+            expires,
+        });
+    }
+    Ok(receipts)
+}
+
+/// Return every actionable problem with the current debt ledger.
+///
+/// A receipt is actionable when it has expired, cites a path that no longer
+/// exists, cites a lint that is not part of the enforced workspace lint surface,
+/// or duplicates another receipt's lint and path.
+fn debt_receipt_problems(
+    root: &Path,
+    receipts: &[DebtReceipt],
+    manifest_lints: &BTreeMap<String, String>,
+    today: &str,
+) -> Vec<String> {
+    let mut problems = Vec::new();
+    let today_days = iso_date_to_epoch_days(today);
+    let mut seen: BTreeMap<(&str, &str), usize> = BTreeMap::new();
+
+    for receipt in receipts {
+        let label = format!(
+            "debt entry {} (`{}` in `{}`)",
+            receipt.number, receipt.lint, receipt.path
+        );
+
+        match iso_date_to_epoch_days(&receipt.expires) {
+            Some(expires_days) => {
+                if let Some(today_days) = today_days
+                    && expires_days < today_days
+                {
+                    problems.push(format!("{label} expired on {}", receipt.expires));
+                }
             }
+            None => problems.push(format!(
+                "{label} has invalid expires date `{}`; expected YYYY-MM-DD",
+                receipt.expires
+            )),
         }
 
-        let expires = top_level_quoted_value(entry, "expires").ok_or_else(|| {
-            anyhow!("policy/clippy-debt.toml debt entry {entry_number} is missing expires")
-        })?;
-        if expires.as_str() < today_iso().as_str() {
-            return Err(anyhow!(
-                "policy/clippy-debt.toml debt entry {entry_number} expired on {expires}"
+        if !manifest_lints.contains_key(&receipt.lint)
+            && !RUSTC_DEFAULT_LINTS.contains(&receipt.lint.as_str())
+        {
+            problems.push(format!(
+                "{label} cites a lint that is not enabled in the workspace lint surface"
+            ));
+        }
+
+        let receipt_path = Path::new(&receipt.path);
+        if receipt_path.is_absolute()
+            || receipt_path
+                .components()
+                .any(|part| part.as_os_str() == "..")
+        {
+            problems.push(format!("{label} path must be repository-relative"));
+        } else if !root.join(receipt_path).exists() {
+            problems.push(format!("{label} cites a path that does not exist"));
+        }
+
+        if let Some(previous) = seen.insert((&receipt.lint, &receipt.path), receipt.number) {
+            problems.push(format!(
+                "{label} duplicates debt entry {previous} with the same lint and path"
             ));
         }
     }
-    Ok(())
+
+    problems
+}
+
+/// Render the report status for one receipt, including days until expiry.
+fn debt_receipt_status(receipt: &DebtReceipt, today: &str) -> String {
+    match (
+        iso_date_to_epoch_days(&receipt.expires),
+        iso_date_to_epoch_days(today),
+    ) {
+        (Some(expires), Some(today)) => match expires.checked_sub(today) {
+            Some(days) if days < 0 => match days.checked_neg() {
+                Some(overdue) => format!("EXPIRED {overdue}d ago"),
+                None => "EXPIRED".to_string(),
+            },
+            Some(days) if days <= DEBT_RECEIPT_WARN_DAYS => format!("due in {days}d"),
+            Some(days) => format!("ok in {days}d"),
+            None => "date range error".to_string(),
+        },
+        _ => "invalid date".to_string(),
+    }
+}
+
+/// Convert an ISO `YYYY-MM-DD` date to days since 1970-01-01.
+fn iso_date_to_epoch_days(date: &str) -> Option<i64> {
+    let mut parts = date.split('-');
+    let year: i64 = parts.next()?.parse().ok()?;
+    let month: i64 = parts.next()?.parse().ok()?;
+    let day: i64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || !(1..=12).contains(&month) {
+        return None;
+    }
+    let leap_year = is_leap_year(year)?;
+    let max_day = match month {
+        2 if leap_year => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    };
+    if !(1..=max_day).contains(&day) {
+        return None;
+    }
+
+    let adjusted_year = if month <= 2 {
+        year.checked_sub(1)?
+    } else {
+        year
+    };
+    let era = if adjusted_year >= 0 {
+        adjusted_year
+    } else {
+        adjusted_year.checked_sub(399)?
+    }
+    .checked_div(400)?;
+    let year_of_era = adjusted_year.checked_sub(era.checked_mul(400)?)?;
+    let shifted_month = if month > 2 {
+        month.checked_sub(3)?
+    } else {
+        month.checked_add(9)?
+    };
+    let day_of_year = shifted_month
+        .checked_mul(153)?
+        .checked_add(2)?
+        .checked_div(5)?
+        .checked_add(day)?
+        .checked_sub(1)?;
+    let day_of_era = year_of_era
+        .checked_mul(365)?
+        .checked_add(year_of_era.checked_div(4)?)?
+        .checked_sub(year_of_era.checked_div(100)?)?
+        .checked_add(day_of_year)?;
+    era.checked_mul(146_097)?
+        .checked_add(day_of_era)?
+        .checked_sub(719_468)
+}
+
+/// Whether `year` is a Gregorian leap year.
+fn is_leap_year(year: i64) -> Option<bool> {
+    let divisible_by_four = year.checked_rem(4)? == 0;
+    let divisible_by_hundred = year.checked_rem(100)? == 0;
+    let divisible_by_four_hundred = year.checked_rem(400)? == 0;
+    Some(divisible_by_four && (!divisible_by_hundred || divisible_by_four_hundred))
 }
 
 fn ensure_clippy_exceptions(policy_exceptions: &Path) -> Result<()> {
@@ -15411,6 +15616,172 @@ mode = "blocking"
             return Err(anyhow!(
                 "JSON report should not include the fifty-first stale entry"
             ));
+        }
+        Ok(())
+    }
+
+    fn workspace_root_for_policy_tests() -> Result<PathBuf> {
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .ok_or_else(|| anyhow!("xtask manifest should have a workspace parent"))?
+            .to_path_buf();
+        Ok(root)
+    }
+
+    fn synth_debt_receipt(lint: &str, path: &str, expires: &str) -> DebtReceipt {
+        DebtReceipt {
+            number: 1,
+            lint: lint.to_string(),
+            path: path.to_string(),
+            expires: expires.to_string(),
+        }
+    }
+
+    fn synth_manifest_lints() -> BTreeMap<String, String> {
+        BTreeMap::from([("clippy::unwrap_used".to_string(), "deny".to_string())])
+    }
+
+    #[test]
+    fn debt_receipts_accept_checked_in_ledger() -> Result<()> {
+        let root = workspace_root_for_policy_tests()?;
+        let text = fs::read_to_string(root.join("policy/clippy-debt.toml"))?;
+        let receipts = parse_debt_receipts(&text)?;
+        let cargo_text = fs::read_to_string(root.join("Cargo.toml"))?;
+        let manifest_lints = parse_workspace_lints(&cargo_text);
+        let problems = debt_receipt_problems(&root, &receipts, &manifest_lints, "2026-12-14");
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "checked-in debt ledger should have no actionable problems: {problems:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn debt_receipts_reject_expired_receipt() -> Result<()> {
+        let root = doc_link_temp_root("debt-expired")?;
+        fs::write(root.join("lib.rs"), "")?;
+        let receipts = [synth_debt_receipt(
+            "clippy::unwrap_used",
+            "lib.rs",
+            "2026-12-13",
+        )];
+        let problems =
+            debt_receipt_problems(&root, &receipts, &synth_manifest_lints(), "2026-12-14");
+        remove_doc_link_temp_root(&root)?;
+        if problems.iter().any(|problem| problem.contains("expired")) {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "expired receipt should produce an actionable problem: {problems:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn debt_receipts_reject_missing_path() -> Result<()> {
+        let root = doc_link_temp_root("debt-stale-path")?;
+        let receipts = [synth_debt_receipt(
+            "clippy::unwrap_used",
+            "crates/removed/src/config.rs",
+            "2027-06-30",
+        )];
+        let problems =
+            debt_receipt_problems(&root, &receipts, &synth_manifest_lints(), "2026-12-14");
+        remove_doc_link_temp_root(&root)?;
+        if problems
+            .iter()
+            .any(|problem| problem.contains("does not exist"))
+        {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "stale receipt path should produce an actionable problem: {problems:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn debt_receipts_reject_unknown_lint() -> Result<()> {
+        let root = doc_link_temp_root("debt-unknown-lint")?;
+        fs::write(root.join("lib.rs"), "")?;
+        let receipts = [synth_debt_receipt(
+            "clippy::not_a_real_lint",
+            "lib.rs",
+            "2027-06-30",
+        )];
+        let problems =
+            debt_receipt_problems(&root, &receipts, &synth_manifest_lints(), "2026-12-14");
+        remove_doc_link_temp_root(&root)?;
+        if problems
+            .iter()
+            .any(|problem| problem.contains("not enabled in the workspace lint surface"))
+        {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "receipt for an unenforced lint should produce an actionable problem: {problems:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn debt_receipts_reject_duplicate_lint_and_path() -> Result<()> {
+        let root = doc_link_temp_root("debt-duplicate")?;
+        fs::write(root.join("lib.rs"), "")?;
+        let mut second = synth_debt_receipt("clippy::unwrap_used", "lib.rs", "2027-06-30");
+        second.number = 2;
+        let receipts = [
+            synth_debt_receipt("clippy::unwrap_used", "lib.rs", "2027-06-30"),
+            second,
+        ];
+        let problems =
+            debt_receipt_problems(&root, &receipts, &synth_manifest_lints(), "2026-12-14");
+        remove_doc_link_temp_root(&root)?;
+        if problems
+            .iter()
+            .any(|problem| problem.contains("duplicates"))
+        {
+            Ok(())
+        } else {
+            Err(anyhow!(
+                "duplicate lint and path should produce an actionable problem: {problems:?}"
+            ))
+        }
+    }
+
+    #[test]
+    fn iso_date_to_epoch_days_matches_known_dates() {
+        assert_eq!(iso_date_to_epoch_days("1970-01-01"), Some(0));
+        assert_eq!(iso_date_to_epoch_days("2000-03-01"), Some(11_017));
+        assert_eq!(iso_date_to_epoch_days("2026-12-14"), Some(20_801));
+        assert_eq!(iso_date_to_epoch_days("2026-13-01"), None);
+        assert_eq!(iso_date_to_epoch_days("2026-02-29"), None);
+        assert_eq!(iso_date_to_epoch_days("2024-02-29"), Some(19_782));
+    }
+
+    #[test]
+    fn config_example_only_documents_server_sections() -> Result<()> {
+        let root = workspace_root_for_policy_tests()?;
+        let text = fs::read_to_string(root.join("config.example.toml"))?;
+        let value: toml::Value = toml::from_str(&text)?;
+        let table = value
+            .as_table()
+            .ok_or_else(|| anyhow!("config.example.toml should be a TOML table"))?;
+        for expected in ["server", "ack", "quarantine"] {
+            if !table.contains_key(expected) {
+                return Err(anyhow!(
+                    "config.example.toml should document the `[{expected}]` section"
+                ));
+            }
+        }
+        for key in table.keys() {
+            if !["server", "ack", "quarantine"].contains(&key.as_str()) {
+                return Err(anyhow!(
+                    "config.example.toml documents unsupported section `[{key}]`; the server loader ignores it"
+                ));
+            }
         }
         Ok(())
     }

@@ -35,7 +35,7 @@ self-describing and better receipted.
 | Root lint policy | strict | Rust and Clippy lints are already governed from the workspace root. |
 | Clippy test carveouts | prohibited | `clippy.toml` explicitly rejects test carveouts. |
 | Clippy policy ledger | present | `policy/clippy-lints.toml` records MSRV `1.95`, active lints, and planned 1.94/1.95 flips. |
-| Clippy debt ledger | present | `policy/clippy-debt.toml` expires current cleanup debt on 2026-06-30. |
+| Clippy debt ledger | present | `policy/clippy-debt.toml` carries per-receipt expiries, and the gate rejects expired, stale-path, unknown-lint, and duplicate receipts. |
 | Clippy exceptions ledger | present | `policy/clippy-exceptions.toml` governs retained Clippy suppressions separately from cleanup debt. |
 | No-panic allowlist | present, empty | Exact identity is `path + family + selector_kind + selector_callee + snippet + count`. |
 | No-panic baseline | present | Generated no-new-debt baseline follows exact identity. |
